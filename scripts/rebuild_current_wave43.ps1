@@ -12,7 +12,11 @@ $ToolchainVersion = "esp-14.2.0_20260121"
 
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $Repo "build_wave_43_current_repro"
+    if ($Repo -match '[^\x00-\x7F]') {
+        $OutputDir = Join-Path $env:SystemDrive "ks_build_wave43_repro"
+    } else {
+        $OutputDir = Join-Path $Repo "build_wave_43_current_repro"
+    }
 } elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
     $OutputDir = Join-Path $Repo $OutputDir
 }
@@ -82,10 +86,17 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 
 Push-Location $SourceDir
 try {
-    idf.py -B build_wave_43_verify `
-        -D "SDKCONFIG=build_wave_43_verify/sdkconfig" `
-        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43" `
-        build
+    $PyExe = (Get-Command python -ErrorAction SilentlyContinue).Source
+    $IdfArgs = @(
+        "-B", "build_wave_43_verify",
+        "-D", "SDKCONFIG=build_wave_43_verify/sdkconfig",
+        "-D", "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43"
+    )
+    if ($PyExe) {
+        $IdfArgs += @("-D", ("PYTHON3_EXECUTABLE=" + ($PyExe -replace '\\', '/')))
+    }
+    $IdfArgs += "build"
+    idf.py @IdfArgs
     if ($LASTEXITCODE -ne 0) { throw "idf.py build failed" }
 } finally {
     Pop-Location

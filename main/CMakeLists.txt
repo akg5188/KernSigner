@@ -144,7 +144,7 @@ idf_component_register(
 )
 
 if(DEFINED FONT_POLICY_WIDTH AND DEFINED FONT_POLICY_HEIGHT)
-    find_program(PYTHON3_EXECUTABLE python3 REQUIRED)
+    find_program(PYTHON3_EXECUTABLE NAMES python3 python REQUIRED)
     execute_process(
         COMMAND ${PYTHON3_EXECUTABLE}
                 ${CMAKE_CURRENT_LIST_DIR}/../tools/ui_font_policy.py
