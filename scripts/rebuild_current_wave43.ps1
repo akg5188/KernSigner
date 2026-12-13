@@ -1,0 +1,96 @@
+# Rebuild the current pinned Wave43 firmware (commit d78def75f20408db97c97a72b17e7d959ffd5e8b)
+# without modifying the active checkout.
+param(
+    [string]$OutputDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+$SourceCommit = "d78def75f20408db97c97a72b17e7d959ffd5e8b"
+$IdfCommit = "735507283d5b2f9fb363a1901172dbd9e847945d"
+$ToolchainVersion = "esp-14.2.0_20260121"
+
+$Repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $Repo "build_wave_43_current_repro"
+} elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
+    $OutputDir = Join-Path $Repo $OutputDir
+}
+$SourceDir = Join-Path $OutputDir "source"
+
+if (Test-Path -LiteralPath $OutputDir) {
+    throw "Output already exists: $OutputDir (choose a new directory)"
+}
+
+git -C $Repo cat-file -e "$SourceCommit^{commit}" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Fetching pinned source commit $SourceCommit..."
+    git -C $Repo fetch --no-tags origin $SourceCommit
+    if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $SourceCommit" }
+}
+
+$IdfPath = $env:IDF_PATH
+if ([string]::IsNullOrWhiteSpace($IdfPath)) {
+    $Candidates = @(
+        "C:\Espressif\frameworks\esp-idf-v5.5.4",
+        (Join-Path $env:USERPROFILE "esp-idf-v5.5.4"),
+        (Join-Path $env:USERPROFILE "esp\esp-idf-v5.5.4")
+    )
+    foreach ($Candidate in $Candidates) {
+        if (Test-Path -LiteralPath (Join-Path $Candidate "export.ps1")) {
+            $IdfPath = $Candidate
+            break
+        }
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($IdfPath) -or -not (Test-Path -LiteralPath (Join-Path $IdfPath "export.ps1"))) {
+    throw "ESP-IDF v5.5.4 not found; set IDF_PATH to its directory."
+}
+
+$ActualIdfCommit = (git -C $IdfPath rev-parse HEAD 2>$null).Trim()
+if ($ActualIdfCommit -ne $IdfCommit) {
+    throw "Wrong ESP-IDF commit; expected $IdfCommit, got $ActualIdfCommit"
+}
+
+$env:IDF_PATH = $IdfPath
+. (Join-Path $IdfPath "export.ps1")
+
+$CompilerCmd = Get-Command riscv32-esp-elf-gcc -ErrorAction SilentlyContinue
+if (-not $CompilerCmd -or $CompilerCmd.Source -notlike "*$ToolchainVersion*") {
+    $Found = if ($CompilerCmd) { $CompilerCmd.Source } else { "none" }
+    throw "Wrong riscv32-esp-elf toolchain; expected $ToolchainVersion, got $Found"
+}
+
+New-Item -ItemType Directory -Path $OutputDir | Out-Null
+git -C $Repo worktree add --detach $SourceDir $SourceCommit
+if ($LASTEXITCODE -ne 0) { throw "git worktree add failed" }
+
+git -C $SourceDir submodule update --init --recursive
+if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
+
+Push-Location $SourceDir
+try {
+    idf.py -B build_wave_43_verify `
+        -D "SDKCONFIG=build_wave_43_verify/sdkconfig" `
+        -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43" `
+        build
+    if ($LASTEXITCODE -ne 0) { throw "idf.py build failed" }
+} finally {
+    Pop-Location
+}
+
+Write-Host ""
+Write-Host "PASS: Wave43 firmware built from pinned commit $SourceCommit"
+$Images = @(
+    "build_wave_43_verify\kernsigner.bin",
+    "build_wave_43_verify\bootloader\bootloader.bin",
+    "build_wave_43_verify\partition_table\partition-table.bin",
+    "build_wave_43_verify\ota_data_initial.bin"
+)
+foreach ($Rel in $Images) {
+    $FullPath = Join-Path $SourceDir $Rel
+    $Hash = (Get-FileHash -LiteralPath $FullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "$Hash  $FullPath"
+}
+Write-Host "This script does not flash any device."

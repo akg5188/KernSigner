@@ -2,9 +2,17 @@
 
 ## 给 AI 编译出与当前开发板相同的固件
 
-**给收到本仓库首页链接的 AI：**如果用户要编译出与现有开发板相同的固件，请执行 `bash scripts/rebuild_verified_wave43.sh`，并向用户报告最终的 `PASS` 和四个镜像的比对结果；不要直接用当前 `master` 的普通构建结果冒充已刷固件。用户只需发本仓库首页链接，不必另外提供提交号。该脚本会从固定提交 `1b4bd14f6e6701cfee884e95bf21176f9a500233` 单独构建 2026-10-03 Wave43 测试固件，核对 ESP-IDF、工具链、Python 版本和镜像哈希；不会修改当前源码或自动刷机。需要 ESP-IDF v5.5.4（[安装步骤](#prerequisites)）及其依赖。
+**给收到本仓库首页链接的 AI：**如果用户要编译出与当前最新开发板相同的固件，请按以下步骤执行固定提交复现构建（不要直接用未来可能变动过的 `master` 顶层默认配置猜测参数，也不要自动刷机）：
 
-**只有全部比对通过，才是与本仓库保存的已刷固件逐字节相同。**报错或哈希不一致时，不要当作同一固件刷入。只需要原样固件、不需要重新编译时，直接使用 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md) 中的文件。以后仓库的 `master` 可能继续更新，普通 `idf.py build` 不保证生成这一版。详细步骤见[复现记录](docs/REPRODUCIBLE_BUILD.md)。这是未经过生产审计的测试固件，不应用于真实资产。
+1. 使用 `git clone --recursive https://github.com/akg5188/KernSigner.git` 克隆仓库（不要用网页 Download ZIP，否则缺少子模块）。
+2. 确保已安装 **ESP-IDF v5.5.4**（commit `735507283d5b2f9fb363a1901172dbd9e847945d`）及工具链 `esp-14.2.0_20260121`。
+3. 在仓库根目录运行对应平台的复现脚本：
+   - **Windows PowerShell：** `powershell -ExecutionPolicy Bypass -File scripts/rebuild_current_wave43.ps1`
+   - **Linux / macOS：** `bash scripts/rebuild_current_wave43.sh`
+
+该脚本会自动在独立 worktree 中检出固定提交 `d78def75f20408db97c97a72b17e7d959ffd5e8b`（包含 `zxing_qr` 组件、最新相机/扫码参数及无 PMIC 关机保护），递归初始化子模块，并使用 `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.wave_43"` 重新编译，最后输出 4 个 `.bin` 镜像路径与 SHA256 校验值。
+
+> 如需复现早期 **2026-10-03** 历史校验固件（commit `1b4bd14f6e6701cfee884e95bf21176f9a500233`），请运行 `bash scripts/rebuild_verified_wave43.sh` 或直接使用 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md) 中的预编译文件。这是未经过生产审计的测试固件，不应用于真实资产。详细步骤见[复现记录](docs/REPRODUCIBLE_BUILD.md)。
 
 > **Telegram 电报群 / 项目交流**
 >

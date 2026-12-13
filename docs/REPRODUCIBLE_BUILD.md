@@ -1,5 +1,21 @@
 # Reproducible Build Notes
 
+## Current Pinned Wave43 Build (Commit `d78def75f20408db97c97a72b17e7d959ffd5e8b`)
+
+To reproduce the current Wave43 firmware (with `zxing_qr`, updated OV5647 `1280x960` binning / `RAW8 800x800` camera defaults, and PMIC-less power-off guard) even after `master` advances:
+
+- **Windows PowerShell:** `powershell -ExecutionPolicy Bypass -File scripts/rebuild_current_wave43.ps1`
+- **Linux / macOS:** `bash scripts/rebuild_current_wave43.sh`
+
+Pinned build inputs:
+
+- Source commit: `d78def75f20408db97c97a72b17e7d959ffd5e8b` (with recursive submodules and `dependencies.lock`)
+- ESP-IDF: `v5.5.4`, commit `735507283d5b2f9fb363a1901172dbd9e847945d`
+- Toolchain: `riscv32-esp-elf` `esp-14.2.0_20260121`
+- Kconfig defaults: `SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43` (target `esp32p4`)
+
+The script checks out the pinned commit in a separate ignored worktree, initializes submodules, builds `build_wave_43_verify`, and prints SHA256 hashes of the four output `.bin` files without touching your working tree or flashing any device.
+
 ## Current Wave43 Image (2026-10-03)
 
 The current **test-only** firmware is in [`firmware/wave_43_20261003/`](../firmware/wave_43_20261003/README.zh-CN.md). The notes below this section describe an older development snapshot; its binary hashes are not applicable to the current source tree.
