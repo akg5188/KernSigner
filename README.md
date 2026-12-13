@@ -36,7 +36,7 @@ This repository was largely assembled with AI assistance. It is still unfinished
 
 The current tree is a **test-funds validation build**, not an audited production wallet. It contains real wallet paths and Satochip/Web3 work, but production use with mainnet funds requires the security gates and real-device acceptance checks in `docs/` to pass.
 
-**2026-10-03 Wave43 测试固件：**[已刷入并校验的镜像、刷写地址和 SHA256](firmware/wave_43_20261003/README.zh-CN.md)。[可复现构建步骤](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 是历史测试镜像，不对应当前源码；新版仍未完成全功能真机验收，也不能用于真实资产。
+**最新 Wave43 测试固件（2026-12-12，提交 `d78def7`）：**请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases) 下载最新版镜像与 `SHA256SUMS.txt`（包含 `zxing_qr` 三引擎扫码、OV5647 binning/ISP 优化及无 PMIC 关机保护）；上一版仓库内已验证快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经生产安全审计，请勿用于真实资产。
 
 ## 当前实测状态 / 首页必看
 
@@ -247,14 +247,11 @@ hardware/           3D printed case files, FreeCAD/OpenSCAD sources, and fit not
 
 ## Download Firmware / 直接下载固件
 
-The current Wave43 **test-only** image is the [2026-10-03 firmware](firmware/wave_43_20261003/README.zh-CN.md):
+- **Latest Wave43 test-only release (2026-12-12, commit `d78def7`)**: Download `kernsigner-full.bin` (`0x0`), `kernsigner.bin` (`0x20000`), segmented binaries, and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/akg5188/KernSigner/releases).
+- **Previous verified snapshot in repo (2026-10-03, commit `1b4bd14f`)**: [firmware/wave_43_20261003/](firmware/wave_43_20261003/README.zh-CN.md) (`kernsigner-full.bin` at `0x0`, `kernsigner.bin` at `0x20000`, [SHA256SUMS.txt](firmware/wave_43_20261003/SHA256SUMS.txt)).
+- **Historical archive**: [firmware/wave_43/](firmware/wave_43/README.zh-CN.md) is kept for reference only and does not correspond to the current source tree.
 
-- Full one-file image: [kernsigner-full.bin](firmware/wave_43_20261003/kernsigner-full.bin) at `0x0`.
-- App-only image: [kernsigner.bin](firmware/wave_43_20261003/kernsigner.bin) at `0x20000`.
-- [Checksums](firmware/wave_43_20261003/SHA256SUMS.txt) and [build verification](docs/REPRODUCIBLE_BUILD.md).
-- [Older test firmware](firmware/wave_43/README.zh-CN.md) is archived and does not correspond to the current source tree.
-
-For a first-time board or a board with unknown firmware, use the full image at offset `0x0`. To update only the app, use `kernsigner.bin` at offset `0x20000`. Neither image has completed a production security audit.
+See [Wave43 固件刷机教程](docs/WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md) and [build verification](docs/REPRODUCIBLE_BUILD.md). For a first-time board or a board with unknown firmware, use `kernsigner-full.bin` at `0x0`; to update only the app, use `kernsigner.bin` at `0x20000`. None of these images have completed a production security audit.
 
 扫码提示：
 
@@ -302,7 +299,7 @@ git submodule update --init --recursive
 
 ## Build Firmware
 
-要复现 2026-10-03 已刷入的固件，请用[首页的固定版本校验脚本](#给-ai-编译出与当前开发板相同的固件)；以下命令只编译**当前代码**，不保证与已刷固件相同。Build the current `wave_43` source with its matching `sdkconfig.defaults.wave_43` file:
+要复现当前最新的 **2026-12-12** 固件（`d78def7`）或 **2026-10-03** 历史验证固件（`1b4bd14f`），请使用[首页的固定版本复现脚本](#给-ai-编译出与当前开发板相同的固件)；以下命令只编译当前工作区代码，不保证与已发布镜像字节一致。Build the current `wave_43` source with its matching `sdkconfig.defaults.wave_43` file:
 
 ```bash
 . ~/esp/esp-idf-v5.5.4/export.sh

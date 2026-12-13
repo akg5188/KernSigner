@@ -1,10 +1,10 @@
 # Wave43 固件刷机教程
 
-日期：2026-06-08
+日期：2026-12-12
 
-适用设备：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3
+适用设备：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3（`wave_43`）
 
-**当前测试固件（2026-10-03）：**请使用 [本次验证的固件及校验文件](../firmware/wave_43_20261003/README.zh-CN.md)。下文的发布包名称和日期属于旧版教程；旧目录 `firmware/wave_43/` 不对应当前源码。
+> **固件获取入口**：请优先前往 GitHub Releases 页面下载最新版测试固件（2026-12-12，基于提交 `d78def7`）；上一版已验证的仓库内快照位于 [`firmware/wave_43_20261003/`](../firmware/wave_43_20261003/README.zh-CN.md)；旧目录 `firmware/wave_43/` 为历史归档镜像，不对应当前源码。
 
 这份文档只讲“怎么把 GitHub Release 下载的固件刷进开发板”。日常升级通常只需要刷一个文件：`kernsigner.bin`。
 
@@ -39,13 +39,7 @@ kernsigner.bin
 0x20000
 ```
 
-如果你想保存完整恢复包，再下载：
-
-```text
-kernsigner-wave43-pn5180-radio-off-20260608.zip
-```
-
-完整包里有 bootloader、分区表、OTA 初始化数据、主固件和说明。
+如果你需要完整恢复（空白板、bootloader 损坏或刚从原厂固件刷回），请在 GitHub Releases 下载完整单文件镜像 `kernsigner-full.bin`（直接刷到 `0x0`），或同时下载 4 个分段文件（`bootloader.bin`、`partition-table.bin`、`ota_data_initial.bin`、`kernsigner.bin`）及 `SHA256SUMS.txt`。
 
 ## 准备电脑
 
@@ -130,28 +124,29 @@ python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --afte
 
 如果你是在本机源码目录里编译，不需要手动下载 Release。
 
-进入项目目录：
+进入仓库根目录并加载 ESP-IDF v5.5.4：
 
 ```bash
-cd /home/ak/123/KernSigner
+# Linux / macOS
+cd /path/to/KernSigner
+source /path/to/esp-idf-v5.5.4/export.sh
+idf.py -B build_wave_43_fresh \
+  -D SDKCONFIG=build_wave_43_fresh/sdkconfig \
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43' \
+  build
+idf.py -B build_wave_43_fresh -p /dev/ttyACM0 flash
 ```
 
-加载 ESP-IDF：
+Windows PowerShell 示例（或直接运行 `scripts/rebuild_current_wave43.ps1` 复现固定提交）：
 
-```bash
-source /home/ak/esp-idf-v5.5.4/export.sh
-```
-
-构建当前 Wave43 radio-off 固件：
-
-```bash
-idf.py -B build_wave_43_radio_off build
-```
-
-刷机：
-
-```bash
-idf.py -B build_wave_43_radio_off -p /dev/ttyACM0 flash
+```powershell
+cd C:\KernSigner
+C:\Espressif\frameworks\esp-idf-v5.5.4\export.ps1
+idf.py -B build_wave_43_fresh `
+  -D "SDKCONFIG=build_wave_43_fresh/sdkconfig" `
+  -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43" `
+  build
+idf.py -B build_wave_43_fresh -p COM3 flash
 ```
 
 这个 `idf.py flash` 会按构建目录里的 flash 参数刷完整需要的分区。

@@ -1,6 +1,6 @@
 # 通用故障排查指南
 
-日期：2026-05-21
+日期：2026-12-12
 
 这份文档用于快速定位常见问题：屏幕、触摸、相机、二维码、PIN、助记词、构建、刷机、连接钱包和智能卡。
 
@@ -163,10 +163,13 @@
 常用命令：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 git submodule update --init --recursive
-source /home/ak/esp-idf-v5.5.4/export.sh
-cmake --build build
+source ~/esp/esp-idf-v5.5.4/export.sh
+idf.py -B build_wave_43_fresh \
+  -D SDKCONFIG=build_wave_43_fresh/sdkconfig \
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43' \
+  build
 ```
 
 更完整说明看 [BUILD_FLASH_DEBUG_GUIDE.zh-CN.md](BUILD_FLASH_DEBUG_GUIDE.zh-CN.md)。

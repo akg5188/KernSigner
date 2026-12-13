@@ -1,31 +1,27 @@
 # 发布包指针与历史版本说明
 
-日期：2026-05-24
+日期：2026-12-12
 
-本文件用于防止刷错旧包。代码、文档、截图和 `_release/LATEST_RELEASE.txt` 不一定同时更新，必须分开确认。
+本文件用于防止刷错旧包。源码、文档、GitHub Releases 与仓库内历史快照必须分开确认，刷机前请核对对应版本的 `SHA256SUMS.txt`。
+
+## 版本指针总览
+
+1. **最新 GitHub Release（`v0.0.7-rc1-20261212-wave43-test`，2026-12-12）**：
+   - 对应提交：`d78def75f20408db97c97a72b17e7d959ffd5e8b`（Wave43，含 `zxing_qr`、OV5647 `1280x960` binning / `RAW8 800x800`、ISP pipeline controller、无 PMIC 关机保护与复位原因日志）。
+   - 复现脚本：`scripts/rebuild_current_wave43.ps1` / `scripts/rebuild_current_wave43.sh`。
+   - 获取方式：GitHub Releases 页面（提供 `kernsigner-full.bin`、`kernsigner.bin`、`bootloader.bin`、`partition-table.bin`、`ota_data_initial.bin`、`SHA256SUMS.txt`）。
+2. **上一版仓库内已验证快照（`firmware/wave_43_20261003/`，2026-10-03）**：
+   - 对应提交：`1b4bd14f6e6701cfee884e95bf21176f9a500233`（PN5180 NFC 主线 + ESP32-C6 `GPIO54` 无线关闭）。
+   - 复现脚本：`scripts/rebuild_verified_wave43.sh`。
+   - `kernsigner.bin` SHA256：`7c08b627af48a46f0e13cdc00759d0b539e2e5edca287c5ce71f192094659dc0`。
+3. **历史开发归档（`firmware/wave_43/`，2026-05-24）**：
+   - 包含早期 `kernsigner-wave43-0.0.7-rc1-untested-full.bin` 与 `kernsigner-wave43-0.0.7-rc1-untested-app.bin`，仅作历史记录保留，不对应当前源码。
 
 ## 当前规则
 
-- `_release/LATEST_RELEASE.txt` 只指向“上一次已经生成的交付包”。
-- 只改源码或文档不会自动更新 `_release/LATEST_RELEASE.txt`。
-- 用户明确确认“出固件”之前，不允许重新编译新固件、复制新的 bin、更新下载目录或刷机。
-- 普通 `ship/shipflash` 只能生成开发验收包。
+- 只改源码或文档不会自动更新 GitHub Releases 或仓库内预置镜像。
+- 普通 `ship/shipflash` 只能生成开发测试验收包。
 - 商业真钱包候选必须使用 `prodship/prodshipflash`，并且 `PRODUCTION_CHECK.txt` 与 `MANUFACTURING_READINESS.txt` 必须通过。
-
-## 当前仓库内预置固件
-
-仓库当前包含 `firmware/wave_43/` 下的 `0.0.7-rc1-untested` 预置固件：
-
-- `kernsigner-wave43-0.0.7-rc1-untested-full.bin`
-- `kernsigner-wave43-0.0.7-rc1-untested-app.bin`
-- `SHA256SUMS.txt`
-
-2026-05-24 当前预置固件哈希：
-
-- app-only: `bd50d526089b13d7af360e0ef4514b5e961564138452bb2c5a028f6132dac502`
-- full image: `c31bb74caed08a17313ae0693c2b3a17e09cb3e0f9a2ae7cb7616df3622a282a`
-
-这组固件是开发测试快照，不是商业生产版。刷机前先看 `firmware/wave_43/README.zh-CN.md` 和 `docs/UNTESTED_FIRMWARE_NOTICE.md`。
 
 2026-05-24 本地复核：
 

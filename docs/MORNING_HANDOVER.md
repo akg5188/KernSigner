@@ -1,4 +1,6 @@
-# Kern/Krux 真钱包功能版交付说明
+# [历史归档 2026-05-22] KernSigner 真钱包功能版交付说明
+
+> **归档提示**：本文为 2026-05-22 阶段性交付交接记录。最新固件版本、复现脚本与刷机指引请以仓库根目录 `README.md`、`CHANGELOG.md` 与 `docs/WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md` 为准。
 
 > 2026-05-22 智能卡商业评审更新：外接供电后 ACR39U-NF + Satochip/SeedKeeper 已跑通主线。Satochip 已可测 Web3 连接码、OKX/Bitget 常见 EVM 签名、路径地址与 BTC 观察公钥；SeedKeeper 已可测设置 PIN、改 PIN、写入助记词、查看/导入条目和重置。新版 SeedKeeper 重置走错 PIN/错 PUK 到 `FF00`，不是旧 `B0 FF`。Satochip BTC PSBT/消息签名和 TypedData 仍未作为交付能力开放。仍按测试助记词/测试资金验收，未通过生产安全门槛前不要放真钱。
 
@@ -69,7 +71,7 @@
 ## 如果明早要重新刷
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh appflash
 ```
 
@@ -78,14 +80,14 @@ ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh appflash
 如果想一次完成“刷机、抓日志、重新打包、最终校验”：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 JOBS=2 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh shipflash
 ```
 
 ## 最终确认
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 tools/signer_delivery.sh final
 ```
 

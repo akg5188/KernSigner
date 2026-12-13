@@ -32,8 +32,8 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/qr/parser.c`
-- `/home/ak/123/Kern/main/qr/scanner.c`
+- `main/qr/parser.c`
+- `main/qr/scanner.c`
 
 问题：
 
@@ -52,7 +52,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/qr/parser.c`
+- `main/qr/parser.c`
 
 问题：
 
@@ -70,13 +70,13 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/core/key.c`
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_words.c`
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_qr.c`
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_grid.c`
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_steel.c`
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_1248.c`
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
+- `main/core/key.c`
+- `main/pages/home/backup/mnemonic_words.c`
+- `main/pages/home/backup/mnemonic_qr.c`
+- `main/pages/home/backup/mnemonic_grid.c`
+- `main/pages/home/backup/mnemonic_steel.c`
+- `main/pages/home/backup/mnemonic_1248.c`
+- `main/pages/signer_shell/signer_shell.c`
 
 问题：
 
@@ -96,9 +96,9 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
-- `/home/ak/123/Kern/main/core/evm.c`
-- `/home/ak/123/Kern/main/core/key.c`
+- `main/pages/signer_shell/signer_shell.c`
+- `main/core/evm.c`
+- `main/core/key.c`
 
 问题：
 
@@ -117,9 +117,9 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/core/key.c`
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
-- `/home/ak/123/Kern/main/core/descriptor_validator.c`
+- `main/core/key.c`
+- `main/pages/signer_shell/signer_shell.c`
+- `main/core/descriptor_validator.c`
 
 问题：
 
@@ -136,9 +136,9 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/core/storage.*`
-- `/home/ak/123/Kern/main/pages/store_mnemonic.c`
-- `/home/ak/123/Kern/main/pages/load_mnemonic/load_storage.c`
+- `main/core/storage.*`
+- `main/pages/store_mnemonic.c`
+- `main/pages/load_mnemonic/load_storage.c`
 
 问题：
 
@@ -155,7 +155,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/qr/parser.c`
+- `main/qr/parser.c`
 
 问题：
 
@@ -172,7 +172,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/core/custom_derivation.c`
+- `main/core/custom_derivation.c`
 
 问题：
 
@@ -188,7 +188,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/pages/shared/mnemonic_tool_page.c`
+- `main/pages/shared/mnemonic_tool_page.c`
 
 问题：
 
@@ -206,7 +206,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
+- `main/pages/signer_shell/signer_shell.c`
 
 问题：
 
@@ -229,8 +229,8 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/ui/menu.c`
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
+- `main/ui/menu.c`
+- `main/pages/signer_shell/signer_shell.c`
 
 问题：
 
@@ -247,10 +247,10 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/ui/input_helpers.c`
-- `/home/ak/123/Kern/main/ui/keyboard.c`
-- `/home/ak/123/Kern/main/pages/load_mnemonic/manual_input.c`
-- `/home/ak/123/Kern/main/pages/new_mnemonic/dice_rolls.c`
+- `main/ui/input_helpers.c`
+- `main/ui/keyboard.c`
+- `main/pages/load_mnemonic/manual_input.c`
+- `main/pages/new_mnemonic/dice_rolls.c`
 
 问题：
 
@@ -268,7 +268,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/pages/home/backup/mnemonic_qr.c`
+- `main/pages/home/backup/mnemonic_qr.c`
 
 问题：
 
@@ -287,7 +287,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
+- `main/pages/signer_shell/signer_shell.c`
 
 问题：
 
@@ -345,7 +345,7 @@
 
 文件：
 
-- `/home/ak/123/Kern/main/ui/dialog.c`
+- `main/ui/dialog.c`
 
 问题：
 

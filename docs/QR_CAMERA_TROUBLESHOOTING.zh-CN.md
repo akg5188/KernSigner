@@ -1,8 +1,8 @@
 # 扫码与摄像头排障手册
 
-日期：2026-05-23
+日期：2026-12-12
 
-这份文档是扫码问题的主入口。以后遇到小尺寸高密度二维码、OKX 圆点动态码、TokenPocket/Bitget/MetaMask 等钱包动态码，或者要把这套能力复刻到树莓派摄像头，都先按这里查。
+这份文档是扫码问题的主入口。当前固件已集成 `zxing_qr`、`zbar_qr` 与 `k_quirc` 三引擎解码，并将 OV5647 默认采集调整为 `1280x960` binning（45fps）/ `RAW8 800x800`（50fps）及启用 ISP pipeline controller。以后遇到小尺寸高密度二维码、OKX 圆点动态码、TokenPocket/Bitget/MetaMask 等钱包动态码，或者要把这套能力复刻到其他摄像头，都先按这里查。
 
 OKX 事故复盘见 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。复盘里有完整证据和历史过程，日常排障先看本文。
 
@@ -42,8 +42,8 @@ ur:eth-sign-request/...
 3. 普通二维码稳定后，再测 OKX、Bitget、TokenPocket 这类高密度动态码。
 4. 手机钱包二维码太小或太密时，先截图或投屏到电脑屏幕放大。
 5. 动态码要从第一帧开始保持几秒，别半路晃动。
-6. 仍失败时，把静态图和 5-10 秒 mp4 放到本地目录，例如 `/home/ak/456`。
-7. 电脑端先转 PNG，再用 `components/zbar_qr/test` 跑通。
+6. 仍失败时，把静态图和 5-10 秒 mp4 放到本地临时样本目录（如 `~/qr_samples`）。
+7. 电脑端先转 PNG，再用 `tools/qr_bench`（支持 ZBar / quirc / ZXing 策略对比）或 `components/zbar_qr/test` 跑通。
 8. 能解出 `ur:eth-sign-request/...` 后，再查 UR 拼包。
 9. UR 完整后，再查 `web3_parse_eth_sign_request_cbor()`。
 10. 固件修改后，先跑桌面样本、单测、模拟器验收，再刷机。
@@ -131,7 +131,7 @@ type=eth-sign-request
 ### 准备 ZBar wrapper
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 cmake -S components/zbar_qr/test -B components/zbar_qr/test/build
 cmake --build components/zbar_qr/test/build
 ```
@@ -141,7 +141,7 @@ cmake --build components/zbar_qr/test/build
 `components/zbar_qr/test` 当前只读 PNG。如果用户给的是 JPG，先转：
 
 ```bash
-gst-launch-1.0 -q filesrc location=/home/ak/456/photo_2026-05-23_12-10-08.jpg \
+gst-launch-1.0 -q filesrc location=~/qr_samples/photo_2026-05-23_12-10-08.jpg \
   ! jpegdec ! videoconvert ! pngenc snapshot=true ! filesink location=/tmp/okx_photo.png
 ```
 
@@ -152,7 +152,7 @@ gst-launch-1.0 -q filesrc location=/home/ak/456/photo_2026-05-23_12-10-08.jpg \
 ```bash
 rm -rf /tmp/okx_video_frames
 mkdir -p /tmp/okx_video_frames
-gst-launch-1.0 -q uridecodebin uri=file:///home/ak/456/video_2026-05-23_14-34-22.mp4 \
+gst-launch-1.0 -q uridecodebin uri=file://~/qr_samples/video_2026-05-23_14-34-22.mp4 \
   ! videoconvert ! videorate ! 'video/x-raw,framerate=1/1' \
   ! pngenc snapshot=false ! multifilesink location=/tmp/okx_video_frames/frame_%03d.png
 ```
@@ -234,7 +234,7 @@ libcamera-vid -t 8000 -o qr_test.h264
 最低验收：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 JOBS=2 tools/signer_delivery.sh build
 ./scripts/test.sh
 tools/signer_delivery.sh check

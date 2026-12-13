@@ -31,7 +31,7 @@
 优先刷完整固件：
 
 ```bash
-cd /home/ak/123/Kern/firmware/wave_43
+cd firmware/wave_43
 python3 -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 115200 \
   --before default_reset --after hard_reset write_flash 0x0 \
   kernsigner-wave43-0.0.7-rc1-untested-full.bin

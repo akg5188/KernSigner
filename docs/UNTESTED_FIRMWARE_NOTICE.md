@@ -1,15 +1,14 @@
 # Untested Firmware Notice
 
-The included `wave_43` firmware is a development snapshot. It was built locally, passed simulator delivery acceptance, and the app-only image was flashed to the real Waveshare ESP32-P4 4.3 board on 2026-05-23 with a passing boot-log capture. It has **not** completed a full production acceptance cycle.
+All prebuilt Wave43 firmware binaries in this repository and on GitHub Releases are **test-funds validation snapshots**, not audited production wallet releases.
 
-Do not use this firmware with real funds.
+Do not use these builds with real funds.
 
-Known state at upload:
+Firmware locations and status:
 
-- Artifact directory: `firmware/wave_43/`
-- Full image: `kernsigner-wave43-0.0.7-rc1-untested-full.bin`
-- App-only image: `kernsigner-wave43-0.0.7-rc1-untested-app.bin`
-- Checksums: `firmware/wave_43/SHA256SUMS.txt`
+- **Latest GitHub Release (`2026-12-12`, commit `d78def7`)**: built with `zxing_qr`, updated OV5647 `1280x960` binning / `RAW8 800x800` camera defaults, ISP pipeline controller, and PMIC-less power-off guard. See GitHub Releases for `kernsigner.bin`, `kernsigner-full.bin`, and `SHA256SUMS.txt`.
+- **Previous verified snapshot (`2026-10-03`, commit `1b4bd14f`)**: stored in `firmware/wave_43_20261003/` (`kernsigner-full.bin`, `kernsigner.bin`, `SHA256SUMS.txt`). Full erase/flash and boot log verified on Wave43 hardware.
+- **Historical archive (`2026-05-23` / `2026-05-24`)**: stored in `firmware/wave_43/` (`kernsigner-wave43-0.0.7-rc1-untested-full.bin`, `kernsigner-wave43-0.0.7-rc1-untested-app.bin`). Kept for reference only; does not match the current source tree.
 - UI and firmware build completed locally.
 - Simulator delivery acceptance passed with 151 pages, 299 screenshots, zero missing glyphs, and zero button-interaction failures.
 - App-only real-device flashing for this exact snapshot passed on `/dev/ttyACM0`.

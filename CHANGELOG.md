@@ -2,8 +2,25 @@
 
 ## [Unreleased]
 
+## [0.0.7-rc1-20261212] - 2026-12-12
+
 ### Added
-- Support for Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3 (wave_43, 480x800 MIPI DSI, ST7701)
+- Added `components/zxing_qr` (ZXing-C++ QR decoder component) alongside `zbar_qr` and `k_quirc`, plus multi-engine benchmark strategies in `tools/qr_bench`.
+- Added boot reset reason logging and PMIC-less inactivity power-off guard in `main/main.c` (`bsp_pmic_is_available()` check so boards without a PMIC fall back cleanly to the PIN gate).
+- Added cross-platform pinned Wave43 reproducible build scripts (`scripts/rebuild_current_wave43.ps1` and `scripts/rebuild_current_wave43.sh`).
+
+### Changed
+- Updated `main/qr/scanner.c`, `components/video/video.c`, `components/zbar_qr`, and `sdkconfig.defaults` to enable OV5647 `1280x960` binning (`45fps`) / `RAW8 800x800` (`50fps`) and `CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y`, with active pixel format buffer-size tracking.
+- Consolidated and standardized project documentation (`README.md`, `docs/`, `CHANGELOG.md`, release notes) to remove stale local paths and align firmware download/flashing instructions with GitHub Releases.
+
+## [0.0.7-rc1-20261003] - 2026-10-03
+
+### Added
+- Added `firmware/wave_43_20261003/` verified test images (`kernsigner.bin`, `kernsigner-full.bin`, `bootloader.bin`, `partition-table.bin`, `ota_data_initial.bin`) and `scripts/rebuild_verified_wave43.sh` for byte-for-byte verification.
+
+### Changed
+- Switched primary smart-card NFC transport to PN5180 over SPI with USB CCID as fallback, and disabled PN532 from the active firmware path.
+- Added early bootloader and app-level ESP32-C6 wireless companion hold-disabled control on `GPIO54`.
 
 ## [0.0.7-rc1] - 2026-05-22
 

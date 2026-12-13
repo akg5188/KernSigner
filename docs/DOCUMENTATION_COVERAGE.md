@@ -1,6 +1,6 @@
 # 文档覆盖地图
 
-日期：2026-06-08
+日期：2026-12-12
 
 这份文件给维护者看：改代码时应该同步检查哪几篇文档。用户日常入口看 [README.md](README.md)。
 
@@ -37,7 +37,7 @@
 
 | 代码范围 | 必须检查 |
 | --- | --- |
-| `main/pages/scan/`, `main/qr/`, `components/zbar_qr/`, `components/k_quirc/` | [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md), [连接钱包教程.zh-CN.md](连接钱包教程.zh-CN.md), [WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md](WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md) |
+| `main/pages/scan/`, `main/qr/`, `components/zbar_qr/`, `components/zxing_qr/`, `components/k_quirc/` | [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md), [连接钱包教程.zh-CN.md](连接钱包教程.zh-CN.md), [WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md](WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md) |
 | Web3 钱包、UR、CBOR、签名回传 | [连接钱包教程.zh-CN.md](连接钱包教程.zh-CN.md), [WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md](WEB3_WALLET_QR_COMPATIBILITY_PITFALLS.zh-CN.md), [REAL_DEVICE_ACCEPTANCE_CHECKLIST.md](REAL_DEVICE_ACCEPTANCE_CHECKLIST.md) |
 | `main/pages/new_mnemonic/`, `main/core/mnemonic_tools.*` | [MNEMONIC_CREATION_BIP39_VERIFY.zh-CN.md](MNEMONIC_CREATION_BIP39_VERIFY.zh-CN.md) |
 | `main/pages/home/backup/`, `main/pages/load_mnemonic/` | [BACKUP_AND_RECOVERY_GUIDE.zh-CN.md](BACKUP_AND_RECOVERY_GUIDE.zh-CN.md) |

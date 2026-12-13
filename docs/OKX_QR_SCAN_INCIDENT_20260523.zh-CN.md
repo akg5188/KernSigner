@@ -29,8 +29,8 @@
 本地资产：
 
 ```text
-/home/ak/456/photo_2026-05-23_12-10-08.jpg
-/home/ak/456/video_2026-05-23_14-34-22.mp4
+~/qr_samples/photo_2026-05-23_12-10-08.jpg
+~/qr_samples/video_2026-05-23_14-34-22.mp4
 ```
 
 本地验证结果：
@@ -136,7 +136,7 @@ ur:eth-sign-request/...
 ```bash
 rm -rf /tmp/okx_video_frames
 mkdir -p /tmp/okx_video_frames
-gst-launch-1.0 -q uridecodebin uri=file:///home/ak/456/video_2026-05-23_14-34-22.mp4 \
+gst-launch-1.0 -q uridecodebin uri=file://~/qr_samples/video_2026-05-23_14-34-22.mp4 \
   ! videoconvert ! videorate ! 'video/x-raw,framerate=1/1' \
   ! pngenc snapshot=false ! multifilesink location=/tmp/okx_video_frames/frame_%03d.png
 ```
@@ -144,8 +144,8 @@ gst-launch-1.0 -q uridecodebin uri=file:///home/ak/456/video_2026-05-23_14-34-22
 跑 ZBar wrapper 测试：
 
 ```bash
-cd /home/ak/123/Kern
-gst-launch-1.0 -q filesrc location=/home/ak/456/photo_2026-05-23_12-10-08.jpg \
+cd <repo-root>
+gst-launch-1.0 -q filesrc location=~/qr_samples/photo_2026-05-23_12-10-08.jpg \
   ! jpegdec ! videoconvert ! pngenc snapshot=true ! filesink location=/tmp/okx_photo.png
 components/zbar_qr/test/build/zbar_qr_test /tmp/okx_photo.png /tmp/okx_video_frames
 ```
@@ -240,7 +240,7 @@ cbor_len=809
 每次改 UI 文案或多语言后必须检查：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 python3 tools/bake_signer_cn_fonts.py
 rg -n "bitmap_format" main/ui/assets/signer_cn_20.c main/ui/assets/signer_cn_28.c
 idf.py -B build_wave_43_fresh build
@@ -281,8 +281,8 @@ main_task: Returned from app_main()
 本次有效刷机前做过：
 
 ```bash
-cd /home/ak/123/Kern
-source /home/ak/esp-idf-v5.5.4/export.sh
+cd <repo-root>
+source ~/esp/esp-idf-v5.5.4/export.sh
 idf.py -B build_wave_43_fresh build
 components/zbar_qr/test/build/zbar_qr_test /tmp/okx_photo.png /tmp/okx_video_frames
 ```
@@ -307,7 +307,7 @@ free after final rebuild: 0x4fed0
 
 1. 先确认摄像头物理对焦，普通二维码必须能稳定扫。
 2. 问清楚是“完全没反应”、“有进度但不完成”，还是“完成后不跳签名”。
-3. 让用户提供静态照片和动态录屏，放到 `/home/ak/456` 或明确路径。
+3. 让用户提供静态照片和动态录屏，放到 `~/qr_samples` 或明确路径。
 4. 电脑端先用 `zbarimg` 或 `components/zbar_qr/test` 跑通。
 5. 能解出文本后，确认是不是 `ur:eth-sign-request`。
 6. 再用 `qr_parser` 验证 UR 是否能完成拼包。

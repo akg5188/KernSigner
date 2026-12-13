@@ -2,7 +2,7 @@
 
 日期：2026-05-20
 
-参考项目路径：`/home/ak/123/satochip-signer`
+参考项目路径：`<satochip-signer>`
 
 ## 参考文件
 

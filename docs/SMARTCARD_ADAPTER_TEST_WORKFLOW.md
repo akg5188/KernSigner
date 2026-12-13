@@ -4,9 +4,9 @@
 
 ## 当前准备状态
 
-- 探针项目：`/home/ak/123/seedsigner/esp32_p4_ccid_probe`
-- KernSigner 总入口：`/home/ak/123/KernSigner/tools/run_ccid_adapter_probe.sh`
-- 日志目录：`/home/ak/123/KernSigner/docs/logs`
+- 探针项目：`<seedsigner>/esp32_p4_ccid_probe`
+- KernSigner 总入口：`tools/run_ccid_adapter_probe.sh`
+- 日志目录：`docs/logs`
 - 默认监控时间：90 秒
 - 默认编译并发：2，避免电脑卡死
 - 探针会在启动时清掉旧结果，避免把上一次 PASS 当成本次结果
@@ -18,7 +18,7 @@
 转接线没到也可以先跑一次编译，不刷机：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 tools/run_ccid_adapter_probe.sh build
 ```
 
@@ -40,28 +40,28 @@ tools/run_ccid_adapter_probe.sh build
 接好线后执行：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 MONITOR_SECONDS=90 tools/run_ccid_adapter_probe.sh run
 ```
 
 如果串口自动识别错了，指定端口：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 ESPPORT=/dev/ttyACM0 MONITOR_SECONDS=90 tools/run_ccid_adapter_probe.sh run
 ```
 
 如果已经刷过探针固件，只想重新看日志：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 NO_FLASH=1 MONITOR_SECONDS=90 tools/run_ccid_adapter_probe.sh monitor
 ```
 
 如果开发板当时不是接电脑，而是用手机充电器供电完成离线测试，之后插回电脑读取上次结果：
 
 ```bash
-cd /home/ak/123/KernSigner
+cd <repo-root>
 tools/run_ccid_adapter_probe.sh read
 ```
 

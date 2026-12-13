@@ -18,12 +18,12 @@
 
 参考项目：
 
-- `/home/ak/123/krux`
-- `/home/ak/123/satochip-signer`
+- `<krux>`
+- `<satochip-signer>`
 
 目标项目：
 
-- `/home/ak/123/Kern`
+- `<repo-root>`
 
 检查方法：
 

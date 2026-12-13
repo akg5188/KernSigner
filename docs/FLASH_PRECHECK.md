@@ -1,8 +1,8 @@
 # 刷机前检查
 
-日期：2026-05-20
+日期：2026-12-12
 
-目标：防止刷错板、刷错口、把 app-only 包当 factory 包、或者在用户未确认时误出固件。
+目标：防止刷错板、刷错口、把 app-only 包当完整包、或者在未核对校验和时误刷旧固件。
 
 ## 当前规则
 
@@ -32,23 +32,24 @@
 
 ## 常用命令
 
+在仓库根目录执行：
+
 只升级 app：
 
 ```bash
-cd /home/ak/123/Kern
 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh appflash
 ```
 
 刷机并重新打包验收：
 
 ```bash
-cd /home/ak/123/Kern
 JOBS=2 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh shipflash
 ```
 
 生产门禁检查：
 
 ```bash
-cd /home/ak/123/Kern
 tools/signer_delivery.sh prodcheck
 ```
+
+若使用 GitHub Releases 下载的固件手动刷机，请遵循 [WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md](WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md)。

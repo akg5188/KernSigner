@@ -16,6 +16,16 @@ Pinned build inputs:
 
 The script checks out the pinned commit in a separate ignored worktree, initializes submodules, builds `build_wave_43_verify`, and prints SHA256 hashes of the four output `.bin` files without touching your working tree or flashing any device.
 
+Verified `2026-12-12` (`d78def7`) build output SHA256 checksums (`kernsigner-full.bin` merged via `esptool --chip esp32p4 merge_bin`):
+
+```text
+d69b8d1ec096e9d9e1c90f15d3d249e59a58c77c19c38dac19f17ff54610675a  bootloader.bin
+7d60ed552a76db89fdb12118a0b3bb296991208f70002ab221cf5a8c381a4398  partition-table.bin
+7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
+914699b6865f62f89af8b67830952cd24d330b92c0028132ce38577b27115eb5  kernsigner.bin
+1ca7f1f102079d6ee904dac20e7a3024c35749d072898679b21acdcf6bbf0d74  kernsigner-full.bin
+```
+
 ## Current Wave43 Image (2026-10-03)
 
 The current **test-only** firmware is in [`firmware/wave_43_20261003/`](../firmware/wave_43_20261003/README.zh-CN.md). The notes below this section describe an older development snapshot; its binary hashes are not applicable to the current source tree.
@@ -64,11 +74,11 @@ cmp build_wave_43_verify/ota_data_initial.bin firmware/wave_43_20261003/ota_data
 
 The app SHA256 must be `7c08b627af48a46f0e13cdc00759d0b539e2e5edca287c5ce71f192094659dc0`. The four component images were compared byte-for-byte to the images flashed on 2026-10-03. This result applies to the same source commit, dependencies and toolchain, not to arbitrary future code or tool updates. If a comparison fails, do not flash the resulting image as though it were this release.
 
-## Historical Snapshot
+## Historical Archive (2026-05-24)
 
-Status: **untested development firmware**.
+Status: **archived historical development snapshot** (superseded by the 2026-10-03 and 2026-12-12 builds).
 
-This repository currently contains a development snapshot for Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3 (`wave_43`). The included firmware has been rebuilt locally, passed simulator delivery acceptance, and the app-only image was flashed to a real board with a passing boot-log capture on 2026-05-24. It is **not audited** and must be treated as **test-funds only** until independent real-device and production-security verification is complete.
+`firmware/wave_43/` holds an earlier development snapshot for Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3 (`wave_43`) that passed simulator delivery acceptance and app-only boot-log capture on 2026-05-24. It is **not audited** and must be treated as **test-funds only**.
 
 ## Pinned Local Build Inputs
 
@@ -88,10 +98,9 @@ Included firmware:
 
 ## Rebuild The Same Firmware Locally
 
-Preferred local command, because it bakes the multilingual font subset before building:
+Historical local commands (run from the repository root):
 
 ```bash
-cd /home/ak/123/Kern
 JOBS=2 tools/signer_delivery.sh build
 sha256sum build_wave_43_fresh/kernsigner.bin
 ```
@@ -102,7 +111,7 @@ Manual equivalent:
 git clone --recursive https://github.com/akg5188/KernSigner.git
 cd KernSigner
 git submodule update --init --recursive
-source /home/ak/esp-idf-v5.5.4/export.sh
+source ~/esp/esp-idf-v5.5.4/export.sh
 tools/bake_signer_cn_fonts.py
 idf.py -B build_wave_43_fresh \
   -D SDKCONFIG=build_wave_43_fresh/sdkconfig \

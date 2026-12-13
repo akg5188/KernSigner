@@ -53,6 +53,17 @@ if ($ActualIdfCommit -ne $IdfCommit) {
     throw "Wrong ESP-IDF commit; expected $IdfCommit, got $ActualIdfCommit"
 }
 
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+if ([string]::IsNullOrWhiteSpace($env:IDF_TOOLS_PATH) -and (Test-Path -LiteralPath "C:\Espressif\tools")) {
+    $env:IDF_TOOLS_PATH = "C:\Espressif"
+}
+if ([string]::IsNullOrWhiteSpace($env:IDF_PYTHON_ENV_PATH) -and (Test-Path -LiteralPath "C:\Espressif\python_env\idf5.5_py3.11_env\Scripts\python.exe")) {
+    $env:IDF_PYTHON_ENV_PATH = "C:\Espressif\python_env\idf5.5_py3.11_env"
+}
+if (Test-Path -LiteralPath "C:\Espressif\tools\idf-python\3.11.2\python.exe") {
+    $env:PATH = "C:\Espressif\tools\idf-python\3.11.2;" + $env:PATH
+}
 $env:IDF_PATH = $IdfPath
 . (Join-Path $IdfPath "export.ps1")
 

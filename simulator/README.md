@@ -123,7 +123,7 @@ real entropy (V4L2 on Linux, AVFoundation on macOS):
 ### Linux
 
 ```bash
-cd /home/ak/123/Kern/simulator
+cd simulator
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DSIM_WEBCAM=ON
 cmake --build build -- -j$(nproc)
 ./build/signer_simulator --webcam
@@ -140,7 +140,7 @@ sudo usermod -aG video $USER   # then log out/in
 ### macOS
 
 ```bash
-cd /home/ak/123/Kern/simulator
+cd simulator
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DSIM_WEBCAM=ON \
   -DCMAKE_PREFIX_PATH="$(brew --prefix mbedtls);$(brew --prefix sdl2)"
 cmake --build build -- -j"$(sysctl -n hw.ncpu)"
@@ -161,7 +161,7 @@ simulator falls back to blank-frame mode.
 ## Build-Time Resolution Override
 
 ```bash
-cd /home/ak/123/Kern/simulator
+cd simulator
 cmake -B build -S . -DSIM_LCD_H_RES=480 -DSIM_LCD_V_RES=480
 ```
 

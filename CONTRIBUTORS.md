@@ -313,9 +313,9 @@ Referenced repositories include:
 Local reference folders used during this port also contain these commit
 authors:
 
-- `/home/ak/123/seedsigner`: SeedSigner and 3rdIteration contributors listed above, plus local commit authors from that checkout.
-- `/home/ak/123/krux`: akg51ii, Codex, Odudex in the local fork history; upstream Krux contributors are listed above.
-- `/home/ak/123/satochip-signer`: akg5188 in the local fork history; upstream Satochip/Toporin projects are listed above.
+- `<seedsigner>`: SeedSigner and 3rdIteration contributors listed above, plus local commit authors from that checkout.
+- `<krux>`: akg51ii, Codex, Odudex in the local fork history; upstream Krux contributors are listed above.
+- `<satochip-signer>`: akg5188 in the local fork history; upstream Satochip/Toporin projects are listed above.
 
 ## Updating This File
 

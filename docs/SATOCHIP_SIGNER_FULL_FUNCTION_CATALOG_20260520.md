@@ -4,7 +4,7 @@
 
 这份目录只做一件事：
 
-- 把 `/home/ak/123/satochip-signer` 里和智能卡相关的功能完整摊开
+- 把 `<satochip-signer>` 里和智能卡相关的功能完整摊开
 
 用途：
 

@@ -1,7 +1,30 @@
 # KernSigner 0.0.7-rc1 Release Notes
 
-Date: 2026-06-02
-Status: development/testing release candidate
+Date: 2026-12-12 (latest Wave43 update; initial 0.0.7-rc1 notes from 2026-06-02 below)
+Status: development/testing release candidate (not production-audited)
+
+## 2026-12-12 Wave43 Update (Commit `d78def75f20408db97c97a72b17e7d959ffd5e8b`)
+
+### Code & Firmware Changes
+
+- **ZXing-C++ QR Decoder (`components/zxing_qr`)**: Integrated ZXing-C++ alongside `zbar_qr` and `k_quirc` to improve recognition on dense, dot-matrix, and inverted Web3 QR codes; added multi-engine benchmark strategies in `tools/qr_bench`.
+- **Camera & Scanner Pipeline (`main/qr/scanner.c`, `components/video/video.c`, `components/zbar_qr`, `sdkconfig.defaults`)**: Enabled OV5647 `1280x960` binning (45fps) / `RAW8 800x800` (50fps) and `CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y`, and added active pixel format buffer-size tracking (`app_video_get_format()`).
+- **PMIC-less Power-Off Guard & Reset Logging (`main/main.c`)**: Added boot reset reason logging (`reset_reason_name()`) and `bsp_pmic_is_available()` guards so boards without a PMIC fall back cleanly to the PIN gate instead of triggering an unexpected inactivity power-off/reboot loop.
+- **Reproducible Build & Documentation**: Added pinned Wave43 rebuild scripts (`scripts/rebuild_current_wave43.ps1`, `scripts/rebuild_current_wave43.sh`) and cleaned up project-wide documentation.
+
+### Release Binaries (ESP-IDF v5.5.4, `esp-14.2.0_20260121`)
+
+```text
+d69b8d1ec096e9d9e1c90f15d3d249e59a58c77c19c38dac19f17ff54610675a  bootloader.bin
+7d60ed552a76db89fdb12118a0b3bb296991208f70002ab221cf5a8c381a4398  partition-table.bin
+7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
+914699b6865f62f89af8b67830952cd24d330b92c0028132ce38577b27115eb5  kernsigner.bin
+1ca7f1f102079d6ee904dac20e7a3024c35749d072898679b21acdcf6bbf0d74  kernsigner-full.bin
+```
+
+---
+
+## 2026-06-02 Initial 0.0.7-rc1 Notes
 
 ## Summary
 

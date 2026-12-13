@@ -1,4 +1,6 @@
-# KernSigner 测试资金功能版交付状态与验收清单
+# [阶段验收记录 2026-05-22] KernSigner 测试资金功能版交付状态与验收清单
+
+> **版本说明**：本文记录了 2026-05-22 阶段性交付的验收范围与边界；最新 2026-12-12 版本改动与发布包说明请见 `CHANGELOG.md`、`RELEASE_NOTES_0.0.7-rc1.md` 与 `docs/RELEASE_POINTERS_AND_HISTORY.md`。
 
 > 2026-05-22 智能卡迁移更新：外接供电后 ACR39U-NF + Satochip/SeedKeeper 已跑通。Satochip 已可用于 Web3 连接码、OKX/Bitget 测试转账签名、路径地址和 BTC 观察公钥；SeedKeeper 已可测设置 PIN、改 PIN、写入助记词、查看/导入条目和重置。新版 SeedKeeper 重置不走旧 `B0 FF`，必须用 `错PIN一步` 和 `错PUK一步` 到 `FF00`。当前仍是测试资金验收版，不是已审计量产资金版。
 
@@ -166,7 +168,7 @@
 以下命令均在仓库根目录执行：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 ```
 
 ### 交付前检查
@@ -286,5 +288,5 @@ tools/signer_delivery.sh final
 - passphrase 会话在合法重载/切换路径中保留，避免静默变成无口令钱包。
 - 当前首页六入口：扫码签名、加载助记词、创建助记词、连接钱包、设置、设备检查。
 - 已通过 `make -C main/core/test run`、`git diff --check`、`cmake --build build_wave_43 -- -j2`。
-- 已生成下载目录刷机包：`/home/ak/Downloads/kern_wave43_20260519_173451.zip`。
+- 已生成下载目录刷机包：`<downloads-dir>/kern_wave43_20260519_173451.zip`。
 - 未刷机。

@@ -151,13 +151,13 @@ PN532 模块是排针       -> 杜邦线母头插 PN532
 进入这个目录：
 
 ```bash
-cd /home/ak/123/KernSigner/nfc_bringup
+cd nfc_bringup
 ```
 
 编译、烧录、看串口：
 
 ```bash
-. /home/ak/esp-idf-v5.5.4/export.sh
+. ~/esp/esp-idf-v5.5.4/export.sh
 idf.py -p /dev/ttyACM0 build flash monitor
 ```
 

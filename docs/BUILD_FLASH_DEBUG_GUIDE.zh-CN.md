@@ -1,22 +1,16 @@
 # 构建、刷机与调试指南
 
-日期：2026-05-21
+日期：2026-12-12
 
 这份文档给开发者和交付人员看。目标是把“改了代码后怎么编译进去、怎么刷、怎么抓日志、怎么避免刷错板”讲清楚。
 
-## 当前常用目录
+## 确认仓库根目录
 
-本仓库常用路径：
-
-```bash
-cd /home/ak/123/Kern
-```
-
-如果你在别的窗口编译，先确认是不是同一个目录：
+先进入 KernSigner 仓库根目录（以下命令中的 `<repo-root>` 均指你的本地仓库路径，例如 `C:\KernSigner` 或 `~/KernSigner`）：
 
 ```bash
-pwd
-rg -n "KernSigner Documentation" docs/README.md
+cd <repo-root>
+rg -n "KernSigner 文档入口" docs/README.md
 git status --short
 ```
 
@@ -26,10 +20,9 @@ git status --short
 
 ### 使用默认固件构建目录
 
-当前默认固件构建目录是 `build_wave_43_fresh/`。已经配置过 ESP-IDF 后，可以直接：
+当前默认固件构建目录是 `build_wave_43_fresh/`。已经配置过 ESP-IDF v5.5.4 后，可以直接：
 
 ```bash
-cd /home/ak/123/Kern
 idf.py -B build_wave_43_fresh build
 ```
 
@@ -41,10 +34,10 @@ build_wave_43_fresh/kernsigner.bin
 
 ### 使用 ESP-IDF 构建 4.3 寸目标板
 
-先加载 ESP-IDF：
+先加载 ESP-IDF v5.5.4（Linux/macOS 示例，Windows 请运行对应 `export.ps1` 或直接使用 `scripts/rebuild_current_wave43.ps1`）：
 
 ```bash
-source /home/ak/esp-idf-v5.5.4/export.sh
+source ~/esp/esp-idf-v5.5.4/export.sh
 ```
 
 当前项目只适配：
@@ -66,13 +59,11 @@ idf.py -B build_wave_43_fresh \
 
 ## 只检查某个 C 文件是否能编译
 
-改 UI 或页面后，可以用 `build_wave_43_fresh/compile_commands.json` 做语法检查。
-
-示例：
+改 UI 或页面后，可以用 `build_wave_43_fresh/compile_commands.json` 做语法检查（在仓库根目录执行）：
 
 ```bash
-cd /home/ak/123/Kern
-file=/home/ak/123/Kern/main/pages/capture_entropy.c
+REPO_ROOT="$(pwd)"
+file="$REPO_ROOT/main/pages/capture_entropy.c"
 cmd=$(jq -r --arg f "$file" '.[] | select(.file == $f) | .command' build_wave_43_fresh/compile_commands.json)
 eval "$cmd -fsyntax-only"
 ```
@@ -80,14 +71,14 @@ eval "$cmd -fsyntax-only"
 多个文件：
 
 ```bash
-cd /home/ak/123/Kern
-for file in \
-  /home/ak/123/Kern/main/pages/capture_entropy.c \
-  /home/ak/123/Kern/main/pages/pin/pin_page.c \
-  /home/ak/123/Kern/main/pages/signer_shell/signer_shell.c
+REPO_ROOT="$(pwd)"
+for rel in \
+  main/pages/capture_entropy.c \
+  main/pages/pin/pin_page.c \
+  main/pages/signer_shell/signer_shell.c
 do
-  echo "syntax-check ${file#/home/ak/123/Kern/}"
-  cmd=$(jq -r --arg f "$file" '.[] | select(.file == $f) | .command' build_wave_43_fresh/compile_commands.json)
+  echo "syntax-check $rel"
+  cmd=$(jq -r --arg f "$REPO_ROOT/$rel" '.[] | select(.file == $f) | .command' build_wave_43_fresh/compile_commands.json)
   eval "$cmd -fsyntax-only"
 done
 ```
@@ -113,7 +104,6 @@ done
 适合设备已经有正确 bootloader 和分区表，只升级应用。
 
 ```bash
-cd /home/ak/123/Kern
 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh appflash
 ```
 
@@ -143,7 +133,6 @@ idf.py -B build_wave_43_fresh -p /dev/ttyACM0 monitor
 或使用交付脚本生成日志：
 
 ```bash
-cd /home/ak/123/Kern
 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh monitor
 ```
 
@@ -154,7 +143,7 @@ ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh monitor
 模拟器适合看 UI 和截图，不等于真机验收。
 
 ```bash
-cd /home/ak/123/Kern/simulator
+cd simulator
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -- -j"$(nproc)"
 ./build/signer_simulator --width 480 --height 800
@@ -163,7 +152,6 @@ cmake --build build -- -j"$(nproc)"
 截图验收可以用 `sim` 或 `check`。`check` 会构建模拟器、生成截图并做截图验收：
 
 ```bash
-cd /home/ak/123/Kern
 tools/signer_delivery.sh check
 ```
 
@@ -191,7 +179,7 @@ tools/signer_delivery.sh verify docs/screens/delivery_YYYYMMDD_HHMMSS
 
 按这个顺序查：
 
-1. `pwd` 是否是 `/home/ak/123/Kern`。
+1. `pwd` 是否在当前工作的 KernSigner 仓库根目录。
 2. `rg` 能不能搜到你刚改的文字。
 3. 另一个窗口是不是用了另一个 build 目录。
 4. 是否只编译了 simulator，没有编译固件。
@@ -202,7 +190,6 @@ tools/signer_delivery.sh verify docs/screens/delivery_YYYYMMDD_HHMMSS
 最短确认命令：
 
 ```bash
-cd /home/ak/123/Kern
 rg -n "本机助记词|拍照生成随机熵|pin_unlock_textarea_y" main docs
 idf.py -B build_wave_43_fresh build
 sha256sum build_wave_43_fresh/kernsigner.bin
@@ -215,7 +202,6 @@ sha256sum build_wave_43_fresh/kernsigner.bin
 最低要求：
 
 ```bash
-cd /home/ak/123/Kern
 git diff --check
 idf.py -B build_wave_43_fresh build
 tools/signer_delivery.sh prodcheck

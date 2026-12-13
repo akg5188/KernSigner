@@ -6,9 +6,9 @@
 
 ## 总结结论
 
-当前项目已经完成“Krux 风格中文硬件底包 + 低风险工具 + 旧 Kern 钱包核心接入 + 智能卡测试主线 + 自动交付验收”的测试资金候选闭环。最新固件版本是 `0.0.7-rc1`，目标板是 Waveshare ESP32-P4 WiFi6 Touch LCD 4.3。仓库已包含 `firmware/wave_43/` 下的 untested full/app-only 固件；`_release/LATEST_RELEASE.txt` 只指向上一次脚本生成的交付包，不一定等同于当前源码或预置固件。
+当前项目已经完成“Krux 风格中文硬件底包 + 低风险工具 + 旧 Kern 钱包核心接入 + PN5180/USB 智能卡测试主线 + 多引擎 QR 扫码（`zxing_qr`/`zbar_qr`/`k_quirc`）+ 自动交付验收”的测试资金候选闭环。最新固件版本是 `0.0.7-rc1`（`2026-12-12` 发布版，提交 `d78def7`），目标板是 Waveshare ESP32-P4 WiFi6 Touch LCD 4.3（`wave_43`）。
 
-2026-05-24 最新预置固件哈希：app-only `bd50d526089b13d7af360e0ef4514b5e961564138452bb2c5a028f6132dac502`，full image `c31bb74caed08a17313ae0693c2b3a17e09cb3e0f9a2ae7cb7616df3622a282a`。这版已经本地构建、通过模拟器验收、通过 OKX 图片/视频桌面解码样本，并在 `/dev/ttyACM0` 上完成 app-only 真机刷写和启动日志检查。
+版本指针说明：最新编译固件请前往 GitHub Releases 获取；上一版仓库内已验证快照位于 `firmware/wave_43_20261003/`（`1b4bd14f`）；`firmware/wave_43/` 仅保留为 2026-05-24 的历史开发归档镜像。详细哈希与历史指针见 [RELEASE_POINTERS_AND_HISTORY.md](RELEASE_POINTERS_AND_HISTORY.md)。
 
 当前版本可以用于验收：
 
@@ -42,7 +42,7 @@
 最新交付包由以下文件指向：
 
 ```bash
-cat /home/ak/123/Kern/_release/LATEST_RELEASE.txt
+cat _release/LATEST_RELEASE.txt
 ```
 
 注意：这个指针不会因为只改代码或只改文档自动更新。只有用户明确确认“出固件”后，重新执行打包流程，才会生成新的交付包并更新该指针。
@@ -50,21 +50,21 @@ cat /home/ak/123/Kern/_release/LATEST_RELEASE.txt
 一键最终校验：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 tools/signer_delivery.sh final
 ```
 
 重新生成交付包并最终校验：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 JOBS=2 tools/signer_delivery.sh ship
 ```
 
 刷写真机、抓启动日志、重新打包并最终校验：
 
 ```bash
-cd /home/ak/123/Kern
+cd <repo-root>
 JOBS=2 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh shipflash
 ```
 

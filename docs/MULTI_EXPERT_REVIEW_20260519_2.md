@@ -26,7 +26,7 @@
 - 核心测试：`make -C main/core/test run` 通过。
 - 格式检查：`git diff --check` 通过。
 - ESP32-P4 固件构建：`cmake --build build_wave_43 -- -j2` 通过。
-- 下载目录刷机包：`/home/ak/Downloads/kern_wave43_20260519_173451.zip`。
+- 下载目录刷机包：`<downloads-dir>/kern_wave43_20260519_173451.zip`。
 - 刷机包 `SHA256SUMS.txt` 校验通过。
 
 ## 初步结论

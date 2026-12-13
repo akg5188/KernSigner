@@ -31,8 +31,8 @@ These must pass before any production or real-funds claim:
 
 ## Next Work
 
-- Keep docs and screenshots synchronized with real UI names and current scripts.
-- Convert remaining historical `Kern/Krux` wording to `KernSigner` where it describes the current product rather than upstream influence.
-- Add stable Web3 fixtures and decoder tooling under the repository instead of relying on temporary local paths.
-- Expand real-device test vectors for powered OTG, smart-card failure modes, QR density, and repeated camera entry/exit.
-- Run production security hardening only after the test-funds feature surface is stable.
+- Complete real-device regression for the `2026-12-12` `zxing_qr` / OV5647 binning scanner pipeline and PMIC-less inactivity guard on `wave_43`.
+- Implement security-audit memory-zeroing fixes in `dice_rolls.c` and `shared/mnemonic_editor.c`, and keep `scripts/test.sh` passing.
+- Add stable Web3 fixtures and decoder tooling under the repository (`tools/qr_bench`) instead of relying on temporary local paths.
+- Expand real-device test vectors for PN5180 NFC, powered OTG, smart-card failure modes, QR density, and repeated camera entry/exit.
+- Run production security hardening (Secure Boot V2, Flash Encryption, NVS Encryption, debug-port closure) only after the test-funds feature surface is stable.

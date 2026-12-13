@@ -2,7 +2,7 @@
 
 日期：2026-05-20
 
-本文件是后续继续迁移 `/home/ak/123/satochip-signer` 时的对照清单。目的不是宣传已经完成，而是防止以后把“能识别读卡器”误当成“完整智能卡钱包已经商业交付”。
+本文件是后续继续迁移 `<satochip-signer>` 时的对照清单。目的不是宣传已经完成，而是防止以后把“能识别读卡器”误当成“完整智能卡钱包已经商业交付”。
 
 > 2026-05-22 状态覆盖：Satochip/SeedKeeper 主线已经继续推进。SeedKeeper 设置 PIN、改 PIN、写入助记词、查看/导入条目和新版重置流程已经进入测试卡验收范围；新版 SeedKeeper 重置使用错 PIN/错 PUK 到 `FF00`，旧 `B0 FF` 返回 `9C20` 不代表驱动坏。当前最新操作口径以 `docs/SMARTCARD_SATOCHIP_SEEDKEEPER_OPERATION_GUIDE.zh-CN.md` 为准。本矩阵保留 2026-05-20 的历史迁移快照。
 
@@ -39,22 +39,22 @@ Kern 当前只适合作为 Satochip Web3 测试资金验收版，不是商业真
 
 `satochip-signer` 关键文件：
 
-- `/home/ak/123/satochip-signer/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/views/tp_views.py`
-- `/home/ak/123/satochip-signer/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/views/tools_views.py`
-- `/home/ak/123/satochip-signer/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/helpers/seedkeeper_utils.py`
-- `/home/ak/123/satochip-signer/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/helpers/satochip_signer.py`
-- `/home/ak/123/satochip-signer/pi-signer-py/vendor/pysatochip/CardConnector.py`
+- `<satochip-signer>/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/views/tp_views.py`
+- `<satochip-signer>/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/views/tools_views.py`
+- `<satochip-signer>/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/helpers/seedkeeper_utils.py`
+- `<satochip-signer>/seedsigner-os/opt/rootfs-overlay/opt/src/seedsigner/helpers/satochip_signer.py`
+- `<satochip-signer>/pi-signer-py/vendor/pysatochip/CardConnector.py`
 
 Kern 当前关键文件：
 
-- `/home/ak/123/Kern/main/smartcard/smartcard_ccid.c`
-- `/home/ak/123/Kern/main/smartcard/smartcard_satochip.c`
-- `/home/ak/123/Kern/main/smartcard/smartcard_satochip.h`
-- `/home/ak/123/Kern/main/pages/scan/scan.c`
-- `/home/ak/123/Kern/main/pages/signer_shell/signer_shell.c`
-- `/home/ak/123/Kern/main/core/evm.c`
-- `/home/ak/123/Kern/main/signer_port/signer_feature_catalog.c`
-- `/home/ak/123/Kern/main/qr/scanner.c`
+- `main/smartcard/smartcard_ccid.c`
+- `main/smartcard/smartcard_satochip.c`
+- `main/smartcard/smartcard_satochip.h`
+- `main/pages/scan/scan.c`
+- `main/pages/signer_shell/signer_shell.c`
+- `main/core/evm.c`
+- `main/signer_port/signer_feature_catalog.c`
+- `main/qr/scanner.c`
 
 ## 功能迁移状态
 

@@ -131,8 +131,8 @@ PN5180 IRQ    -> 不接
 构建：
 
 ```bash
-cd /home/ak/123/KernSigner/pn5180_bringup
-. /home/ak/esp-idf-v5.5.4/export.sh
+cd pn5180_bringup
+. ~/esp/esp-idf-v5.5.4/export.sh
 idf.py -B build build
 ```
 
