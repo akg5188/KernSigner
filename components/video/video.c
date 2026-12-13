@@ -19,7 +19,7 @@ static const char *TAG = "video";
 // window the managed sensor driver writes. The sensor's hunting response to
 // that narrow band made luminance visibly pulse under high-contrast scenes.
 #define OV5647_SCCB_ADDR 0x36
-#define OV5647_SCCB_FREQ_HZ 100000
+#define OV5647_SCCB_FREQ_HZ 400000
 #define OV5647_AE_HYST_NUM_LOW 7   // BPT = target * 7/10
 #define OV5647_AE_HYST_NUM_HIGH 13 // WPT = target * 13/10
 #define OV5647_AE_HYST_DEN 10
@@ -50,10 +50,10 @@ static esp_err_t ensure_sensor_sccb(void) {
 
 #define MAX_BUFFER_COUNT 6
 #define MIN_BUFFER_COUNT 2
-// QR decode and sensor control can briefly deepen the video callback stack.
-// 32KB matches KernSigner's dedicated QR decode task size and prevents stack guard
-// panics when k_quirc scans preview frames.
-#define VIDEO_TASK_STACK_SIZE (32 * 1024)
+// QR decoding runs asynchronously on Core 1, so the video callback only handles
+// PPA preview scaling and queue dispatch. 12KB provides ample headroom while
+// reclaiming 20KB of internal SRAM.
+#define VIDEO_TASK_STACK_SIZE (12 * 1024)
 #define VIDEO_TASK_PRIORITY 3
 
 typedef enum {
@@ -81,7 +81,7 @@ static const esp_video_init_csi_config_t s_csi_config = {
                     .i2c_config = {.port = 0,
                                    .scl_pin = BSP_CAM_I2C_SCL,
                                    .sda_pin = BSP_CAM_I2C_SDA},
-                    .freq = 100000},
+                    .freq = 400000},
     .reset_pin = -1,
     .pwdn_pin = -1,
 };

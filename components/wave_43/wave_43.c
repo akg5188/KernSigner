@@ -443,7 +443,7 @@ static lv_display_t *bsp_display_lcd_init(void) {
               .rotation = ESP_LV_ADAPTER_ROTATE_0,
               .hor_res = BSP_LCD_H_RES,
               .ver_res = BSP_LCD_V_RES,
-              .buffer_height = 50,
+              .buffer_height = 80,
               .use_psram = false,
               .enable_ppa_accel = true,
               .require_double_buffer = false,

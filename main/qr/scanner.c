@@ -611,6 +611,21 @@ static uint8_t *allocate_buffer_with_fallback(size_t size) {
   return buffer;
 }
 
+static uint8_t *allocate_internal_buffer_with_fallback(size_t size) {
+  // Prefer internal SRAM for hot-path random-access buffers (e.g., QR decode),
+  // falling back to PSRAM if contiguous internal SRAM is unavailable.
+  size_t aligned = (size + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
+                   ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
+  uint8_t *buffer = heap_caps_aligned_calloc(
+      CONFIG_CACHE_L2_CACHE_LINE_SIZE, aligned, 1,
+      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!buffer) {
+    buffer = heap_caps_aligned_calloc(CONFIG_CACHE_L2_CACHE_LINE_SIZE, aligned,
+                                      1, MALLOC_CAP_SPIRAM);
+  }
+  return buffer;
+}
+
 static bool allocate_display_buffers(uint32_t width, uint32_t height) {
   display_buffer_size = width * height * 2;
   display_buffer_size =
@@ -659,7 +674,7 @@ static bool allocate_decode_buffer(void) {
       (decode_buffer_size + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
       ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
 
-  decode_buffer = allocate_buffer_with_fallback(decode_buffer_size);
+  decode_buffer = allocate_internal_buffer_with_fallback(decode_buffer_size);
   if (!decode_buffer) {
     ESP_LOGE(TAG, "Failed to allocate high-resolution decode buffer");
     decode_buffer_size = 0;
@@ -1721,7 +1736,7 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
 
     if (ppa_do_scale_rotate_mirror(cam_ppa_client, &srm) == ESP_OK) {
       buffer_swap_needed = true;
-      if (!closing && !destruction_in_progress && bsp_display_lock(1)) {
+      if (!closing && !destruction_in_progress && bsp_display_lock(5)) {
         if (!closing && !destruction_in_progress && camera_img) {
           current_display_buffer = back_buffer;
           img_refresh_dsc.data = display_src;
