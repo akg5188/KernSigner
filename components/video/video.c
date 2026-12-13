@@ -67,6 +67,7 @@ typedef struct {
   uint32_t camera_buf_hes;
   uint32_t camera_buf_ves;
   struct v4l2_buffer v4l2_buf;
+  video_fmt_t camera_pix_fmt;
   uint8_t camera_mem_mode;
   int video_fd;
   app_video_frame_operation_cb_t frame_cb;
@@ -179,6 +180,7 @@ int app_video_open(char *dev, video_fmt_t fmt) {
 
   app_video.camera_buf_hes = default_format.fmt.pix.width;
   app_video.camera_buf_ves = default_format.fmt.pix.height;
+  app_video.camera_pix_fmt = (video_fmt_t)default_format.fmt.pix.pixelformat;
 
   if (default_format.fmt.pix.pixelformat != fmt) {
     struct v4l2_format format = {
@@ -191,6 +193,7 @@ int app_video_open(char *dev, video_fmt_t fmt) {
       ESP_LOGE(TAG, "S_FMT failed");
       goto fail;
     }
+    app_video.camera_pix_fmt = fmt;
   }
 
 #if CONFIG_ENABLE_CAM_SENSOR_PIC_VFLIP || CONFIG_ENABLE_CAM_SENSOR_PIC_HFLIP
@@ -315,8 +318,28 @@ esp_err_t app_video_get_bufs(int fb_num, void **fb) {
 }
 
 uint32_t app_video_get_buf_size(void) {
-  return app_video.camera_buf_hes * app_video.camera_buf_ves *
-         (APP_VIDEO_FMT == APP_VIDEO_FMT_RGB565 ? 2 : 3);
+  uint32_t pixels = app_video.camera_buf_hes * app_video.camera_buf_ves;
+  switch (app_video.camera_pix_fmt) {
+  case APP_VIDEO_FMT_YUV420:
+    return (pixels * 3) / 2;
+  case APP_VIDEO_FMT_GREY:
+  case APP_VIDEO_FMT_RAW8:
+    return pixels;
+  case APP_VIDEO_FMT_RGB565:
+  case APP_VIDEO_FMT_YUV422:
+    return pixels * 2;
+  case APP_VIDEO_FMT_RGB888:
+    return pixels * 3;
+  default:
+    return pixels * (APP_VIDEO_FMT == APP_VIDEO_FMT_RGB565 ? 2 : 3);
+  }
+}
+
+esp_err_t app_video_get_format(video_fmt_t *fmt) {
+  if (!fmt || app_video.video_fd < 0)
+    return ESP_FAIL;
+  *fmt = app_video.camera_pix_fmt;
+  return ESP_OK;
 }
 
 esp_err_t app_video_get_resolution(uint32_t *width, uint32_t *height) {

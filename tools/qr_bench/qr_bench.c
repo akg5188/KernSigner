@@ -16,13 +16,23 @@
 
 #include "k_quirc.h"
 #include "zbar_qr.h"
+#include "zxing_qr.h"
 
 #define MAX_PATH_LEN 512
+typedef enum {
+  ENGINE_ZBAR = 0,
+  ENGINE_QUIRC,
+  ENGINE_ZXING,
+} decoder_engine_t;
+
 typedef struct {
   const char *name;
-  bool use_zbar;
+  decoder_engine_t engine;
   bool apply_contrast;
   bool find_inverted;
+  bool try_harder;
+  bool try_denoise;
+  bool try_dilate;
 } strategy_t;
 
 typedef struct {
@@ -32,12 +42,12 @@ typedef struct {
 } strategy_stats_t;
 
 static const strategy_t k_strategies[] = {
-    {.name = "zbar_raw", .use_zbar = true},
-    {.name = "zbar_contrast", .use_zbar = true, .apply_contrast = true},
-    {.name = "quirc_raw"},
-    {.name = "quirc_inverted", .find_inverted = true},
-    {.name = "quirc_contrast", .apply_contrast = true},
-    {.name = "quirc_contrast_inv", .apply_contrast = true, .find_inverted = true},
+    {.name = "zbar_noinv", .engine = ENGINE_ZBAR, .find_inverted = false},
+    {.name = "zbar_inv", .engine = ENGINE_ZBAR, .find_inverted = true},
+    {.name = "quirc_raw", .engine = ENGINE_QUIRC},
+    {.name = "zxing_fast", .engine = ENGINE_ZXING, .try_harder = false, .find_inverted = false},
+    {.name = "zxing_harder", .engine = ENGINE_ZXING, .try_harder = true, .find_inverted = true, .try_denoise = true},
+    {.name = "zxing_dilate", .engine = ENGINE_ZXING, .try_harder = true, .find_inverted = true, .try_denoise = true, .try_dilate = true},
 };
 
 static int ends_with(const char *s, const char *suffix) {
@@ -154,8 +164,55 @@ static bool normalize_contrast(uint8_t *gray, size_t total) {
 }
 
 static bool decode_with_zbar(zbar_qr_decoder_t *decoder, const uint8_t *gray,
-                             int w, int h, k_quirc_result_t *out) {
+                             int w, int h, bool test_inverted,
+                             k_quirc_result_t *out) {
+  zbar_qr_decoder_set_test_inverted(decoder, test_inverted);
   return zbar_qr_decode_grayscale(decoder, gray, w, h, out);
+}
+
+static bool decode_with_zxing(const uint8_t *gray, int w, int h,
+                              bool try_harder, bool try_invert,
+                              bool try_denoise, bool try_dilate,
+                              k_quirc_result_t *out) {
+  if (!gray || !out || w <= 0 || h <= 0)
+    return false;
+
+  int len = zxing_qr_decode(gray, w, h, try_harder, try_invert, try_denoise,
+                            out->data.payload, sizeof(out->data.payload) - 1);
+  if (len <= 0 && try_dilate && w > 2 && h > 2) {
+    uint8_t *dil = malloc((size_t)w * (size_t)h);
+    if (dil) {
+      for (int y = 0; y < h; y++) {
+        const uint8_t *r0 = gray + (y > 0 ? y - 1 : 0) * w;
+        const uint8_t *r1 = gray + y * w;
+        const uint8_t *r2 = gray + (y + 1 < h ? y + 1 : h - 1) * w;
+        uint8_t *dst = dil + y * w;
+        for (int x = 0; x < w; x++) {
+          int xm = x > 0 ? x - 1 : 0;
+          int xp = x + 1 < w ? x + 1 : w - 1;
+          uint8_t m = r0[xm];
+          if (r0[x] < m) m = r0[x];
+          if (r0[xp] < m) m = r0[xp];
+          if (r1[xm] < m) m = r1[xm];
+          if (r1[x] < m) m = r1[x];
+          if (r1[xp] < m) m = r1[xp];
+          if (r2[xm] < m) m = r2[xm];
+          if (r2[x] < m) m = r2[x];
+          if (r2[xp] < m) m = r2[xp];
+          dst[x] = m;
+        }
+      }
+      len = zxing_qr_decode(dil, w, h, try_harder, try_invert, false,
+                            out->data.payload, sizeof(out->data.payload) - 1);
+      free(dil);
+    }
+  }
+  if (len <= 0)
+    return false;
+  out->valid = true;
+  out->data.payload_len = len;
+  out->data.payload[len] = 0;
+  return true;
 }
 
 static bool decode_with_quirc(k_quirc_t *decoder, const uint8_t *gray, int w,
@@ -208,8 +265,12 @@ static bool run_strategy(const strategy_t *strategy, zbar_qr_decoder_t *zbar,
 
   bool ok = false;
   k_quirc_result_t result = {0};
-  if (strategy->use_zbar) {
-    ok = decode_with_zbar(zbar, input, w, h, &result);
+  if (strategy->engine == ENGINE_ZBAR) {
+    ok = decode_with_zbar(zbar, input, w, h, strategy->find_inverted, &result);
+  } else if (strategy->engine == ENGINE_ZXING) {
+    ok = decode_with_zxing(input, w, h, strategy->try_harder,
+                           strategy->find_inverted, strategy->try_denoise,
+                           strategy->try_dilate, &result);
   } else {
     ok = decode_with_quirc(quirc, input, w, h, strategy->find_inverted,
                            &result);
@@ -386,7 +447,7 @@ int main(int argc, char **argv) {
 
       char preview[32];
       if (!ok) {
-        snprintf(preview, sizeof(preview), "no");
+        snprintf(preview, sizeof(preview), "no %.1f", ms);
       } else if (match) {
         int len = (int)strlen(payload);
         snprintf(preview, sizeof(preview), "ok len=%d %.1f", len, ms);

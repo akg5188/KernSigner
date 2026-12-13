@@ -15,6 +15,7 @@ struct zbar_qr_decoder {
   int image_width;
   int image_height;
   bool dense_mode;
+  bool test_inverted;
 };
 
 zbar_qr_decoder_t *zbar_qr_decoder_create(void) {
@@ -40,7 +41,7 @@ zbar_qr_decoder_t *zbar_qr_decoder_create(void) {
                                 ZBAR_CFG_ENABLE, 1);
   zbar_image_scanner_set_config(decoder->scanner, ZBAR_QRCODE,
                                 ZBAR_CFG_BINARY, 1);
-  zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_TEST_INVERTED, 1);
+  zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_TEST_INVERTED, 0);
   zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_X_DENSITY,
                                 ZBAR_QR_NORMAL_DENSITY);
   zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_Y_DENSITY,
@@ -60,6 +61,16 @@ void zbar_qr_decoder_set_dense_mode(zbar_qr_decoder_t *decoder, bool enabled) {
   zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_Y_DENSITY,
                                 density);
   decoder->dense_mode = enabled;
+}
+
+void zbar_qr_decoder_set_test_inverted(zbar_qr_decoder_t *decoder,
+                                       bool enabled) {
+  if (!decoder || !decoder->scanner || decoder->test_inverted == enabled)
+    return;
+
+  zbar_image_scanner_set_config(decoder->scanner, 0, ZBAR_CFG_TEST_INVERTED,
+                                enabled ? 1 : 0);
+  decoder->test_inverted = enabled;
 }
 
 void zbar_qr_decoder_destroy(zbar_qr_decoder_t *decoder) {

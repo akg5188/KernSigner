@@ -20,6 +20,7 @@
 #include <k_quirc.h>
 #include <lvgl.h>
 #include <zbar_qr.h>
+#include <zxing_qr.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,18 +57,19 @@
 #define CAMERA_DECODE_HEIGHT CAMERA_DECODE_SIZE
 #define CAMERA_DECODE_RESCUE_SIZE 640
 #define CAMERA_DECODE_MAX_SIZE CAMERA_DECODE_RESCUE_SIZE
-#define CAMERA_PREVIEW_FRAME_PERIOD 30
-#define CAMERA_PREVIEW_AFTER_PAYLOAD_FRAME_PERIOD 60
+#define CAMERA_PREVIEW_FRAME_PERIOD 3
+#define CAMERA_PREVIEW_AFTER_PAYLOAD_FRAME_PERIOD 15
 #define QR_FRAME_QUEUE_SIZE 1
-#define QR_DECODE_TASK_STACK_SIZE 12288
+#define QR_DECODE_TASK_STACK_SIZE 16384
 #define QR_DECODE_TASK_PRIORITY 5
-#define QR_DOT_RETRY_DILATE_RADIUS_MAX 3
+#define QR_DOT_RETRY_DILATE_RADIUS_MAX 2
 #define QR_SLOW_FALLBACK_PERIOD 12
 #define QR_UR_SLOW_FALLBACK_PERIOD 5
-#define QR_RESCUE_PROFILE_PERIOD 16
-#define QR_INVERTED_FALLBACK_PERIOD 24
+#define QR_RESCUE_PROFILE_PERIOD 8
+#define QR_INVERTED_FALLBACK_PERIOD 16
 #define QR_EARLY_RESCUE_MISS_STREAK 3
 #define QR_AGGRESSIVE_RESCUE_MISS_STREAK 6
+#define QR_LOCK_RESET_MISS_STREAK 3
 #define PROGRESS_BAR_HEIGHT 20
 #define PROGRESS_FRAME_PADD 2
 #define PROGRESS_BLOC_PAD 1
@@ -88,17 +90,32 @@ typedef enum {
   CAMERA_EVENT_DELETE = BIT(1),
 } camera_event_id_t;
 
+typedef enum {
+  QR_SCALE_WIDE_BOX480 = 0,
+  QR_SCALE_CROP480_1TO1,
+  QR_SCALE_CROP640_1TO1,
+  QR_SCALE_WIDE_BOX640,
+} qr_scale_mode_t;
+
+typedef enum {
+  QR_ENGINE_NONE = 0,
+  QR_ENGINE_ZXING,
+  QR_ENGINE_ZBAR,
+  QR_ENGINE_QUIRC,
+} qr_decode_engine_t;
+
 typedef struct {
   uint8_t *frame_data;
   uint32_t width;
   uint32_t height;
+  bool is_yuv420;
   bool uses_decode_slot;
-  bool rescue_profile;
 } qr_frame_data_t;
 
 typedef struct {
+  qr_scale_mode_t scale_mode;
+  uint32_t crop_size;
   uint32_t output_size;
-  uint8_t crop_percent;
   bool smooth_downscale;
   bool rescue_profile;
 } qr_decode_profile_t;
@@ -116,6 +133,7 @@ static int ur_progress_bar_inner_width = 0;
 static void (*return_callback)(void) = NULL;
 
 static int camera_ctlr_handle = -1;
+static video_fmt_t camera_pixel_format = APP_VIDEO_FMT_RGB565;
 static lv_img_dsc_t img_refresh_dsc;
 static bool video_system_initialized = false;
 static EventGroupHandle_t camera_event_group = NULL;
@@ -125,6 +143,8 @@ static uint8_t *display_buffer_b = NULL;
 static uint8_t *current_display_buffer = NULL;
 static size_t display_buffer_size = 0;
 static volatile bool buffer_swap_needed = false;
+static uint8_t *capture_copy_buffer = NULL;
+static size_t capture_copy_buffer_size = 0;
 static uint8_t *decode_buffer = NULL;
 static size_t decode_buffer_size = 0;
 static volatile bool decode_frame_in_flight = false;
@@ -136,8 +156,10 @@ static uint32_t decode_profile_seq = 0;
 static volatile bool qr_payload_seen = false;
 static volatile bool qr_sequence_locked = false;
 static volatile uint32_t qr_decode_miss_streak = 0;
+static bool qr_locked_scale_valid = false;
+static qr_scale_mode_t qr_locked_scale_mode = QR_SCALE_WIDE_BOX480;
+static qr_decode_engine_t qr_locked_engine = QR_ENGINE_NONE;
 
-static k_quirc_t *qr_decoder = NULL;
 static zbar_qr_decoder_t *qr_zbar_decoder = NULL;
 static k_quirc_result_t *qr_decode_result = NULL;
 static TaskHandle_t qr_decode_task_handle = NULL;
@@ -193,16 +215,23 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
                                          uint32_t camera_buf_ves,
                                          size_t camera_buf_len);
 static bool allocate_display_buffers(uint32_t width, uint32_t height);
+static bool ensure_capture_copy_buffer(size_t required);
 static bool allocate_decode_buffer(void);
 static bool allocate_qr_preprocess_buffer(uint32_t width, uint32_t height);
 static bool ensure_qr_preprocess_buffer(uint32_t width, uint32_t height);
 static void free_display_buffers(void);
+static void free_capture_copy_buffer(void);
 static void free_decode_buffer(void);
 static void free_qr_preprocess_buffer(void);
 static qr_decode_profile_t select_decode_profile(uint32_t frame_seq,
-                                                 bool payload_seen,
+                                                 uint32_t src_w, uint32_t src_h,
                                                  bool sequence_locked,
                                                  uint32_t miss_streak);
+static void yuv420_extract_gray_crop(const uint8_t *y_plane,
+                                     uint8_t *gray_data, uint32_t src_w,
+                                     uint32_t src_h, uint32_t crop,
+                                     uint32_t crop_ox, uint32_t crop_oy,
+                                     uint32_t dst_size, bool smooth_downscale);
 static void rgb565_crop_to_grayscale(const uint8_t *rgb565_data,
                                      uint8_t *gray_data, uint32_t src_w,
                                      uint32_t src_h, uint32_t crop,
@@ -215,25 +244,12 @@ static void dilate_dark_grayscale(uint8_t *gray_data, uint8_t *scratch,
 static bool normalize_grayscale_contrast(uint8_t *gray_data, uint32_t width,
                                          uint32_t height);
 
-typedef struct {
-  int capstones;
-  int grids;
-  uint32_t radius;
-  int grid_size;
-  int timing_bias;
-  k_quirc_error_t last_error;
-  uint32_t last_error_radius;
-  int last_error_grid_size;
-  int last_error_timing_bias;
-  int decode_attempts;
-} qr_scan_diag_t;
-
-static bool process_quirc_results(qr_scan_diag_t *diag, uint32_t radius,
-                                  const k_quirc_debug_info_t *debug);
 static bool process_zbar_result(const uint8_t *gray_data, uint32_t width,
-                                uint32_t height, bool dense_mode);
-static bool should_run_slow_fallback(uint32_t frame_seq);
-static bool qr_decoder_ensure_size(uint32_t width, uint32_t height);
+                                uint32_t height, bool dense_mode,
+                                bool test_inverted);
+static bool process_zxing_result(const uint8_t *gray_data, uint32_t width,
+                                 uint32_t height, bool try_harder,
+                                 bool try_invert, bool try_denoise);
 static bool handle_decoded_qr_payload(const uint8_t *payload,
                                       int payload_len);
 static void qr_decode_task(void *pvParameters);
@@ -619,6 +635,24 @@ static bool allocate_display_buffers(uint32_t width, uint32_t height) {
   return true;
 }
 
+static bool ensure_capture_copy_buffer(size_t required) {
+  if (required == 0)
+    return false;
+  size_t aligned = (required + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
+                   ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
+  if (capture_copy_buffer && capture_copy_buffer_size >= aligned)
+    return true;
+  free_capture_copy_buffer();
+  capture_copy_buffer = allocate_buffer_with_fallback(aligned);
+  if (!capture_copy_buffer) {
+    ESP_LOGE(TAG, "Failed to allocate capture copy buffer (%zu bytes)", aligned);
+    capture_copy_buffer_size = 0;
+    return false;
+  }
+  capture_copy_buffer_size = aligned;
+  return true;
+}
+
 static bool allocate_decode_buffer(void) {
   decode_buffer_size = CAMERA_DECODE_MAX_SIZE * CAMERA_DECODE_MAX_SIZE;
   decode_buffer_size =
@@ -670,6 +704,11 @@ static void free_display_buffers(void) {
   display_buffer_size = 0;
 }
 
+static void free_capture_copy_buffer(void) {
+  SAFE_FREE_STATIC(capture_copy_buffer);
+  capture_copy_buffer_size = 0;
+}
+
 static void free_decode_buffer(void) {
   __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
   SAFE_FREE_STATIC(decode_buffer);
@@ -681,64 +720,184 @@ static void free_qr_preprocess_buffer(void) {
   qr_preprocess_buffer_size = 0;
 }
 
-static qr_decode_profile_t select_decode_profile(uint32_t frame_seq,
-                                                 bool payload_seen,
-                                                 bool sequence_locked,
-                                                 uint32_t miss_streak) {
+static qr_decode_profile_t build_decode_profile(qr_scale_mode_t mode,
+                                                uint32_t src_w, uint32_t src_h,
+                                                bool rescue) {
+  uint32_t min_dim = (src_w < src_h) ? src_w : src_h;
+  if (min_dim > CAMERA_SOURCE_CROP_CAP)
+    min_dim = CAMERA_SOURCE_CROP_CAP;
+
   qr_decode_profile_t profile = {
+      .scale_mode = mode,
+      .crop_size = min_dim,
       .output_size = CAMERA_DECODE_SIZE,
-      .crop_percent = 100,
-      .smooth_downscale = false,
-      .rescue_profile = false,
+      .smooth_downscale = true,
+      .rescue_profile = rescue,
   };
 
-  if (payload_seen && !sequence_locked)
-    return profile;
-
-  if (miss_streak >= QR_AGGRESSIVE_RESCUE_MISS_STREAK) {
-    profile.output_size = CAMERA_DECODE_RESCUE_SIZE;
-    profile.crop_percent = 96;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
-    return profile;
-  }
-
-  if (miss_streak >= QR_EARLY_RESCUE_MISS_STREAK) {
-    profile.output_size = CAMERA_DECODE_RESCUE_SIZE;
-    profile.crop_percent = 98;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
-    return profile;
-  }
-
-  switch (frame_seq % QR_RESCUE_PROFILE_PERIOD) {
-  case 3:
-    profile.crop_percent = 98;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
+  switch (mode) {
+  case QR_SCALE_CROP480_1TO1:
+    profile.crop_size =
+        (min_dim >= CAMERA_DECODE_SIZE) ? CAMERA_DECODE_SIZE : min_dim;
+    profile.output_size = profile.crop_size;
+    profile.smooth_downscale = false;
     break;
-  case 7:
-    profile.output_size = CAMERA_DECODE_RESCUE_SIZE;
-    profile.crop_percent = 100;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
+  case QR_SCALE_CROP640_1TO1:
+    profile.crop_size = (min_dim >= CAMERA_DECODE_RESCUE_SIZE)
+                            ? CAMERA_DECODE_RESCUE_SIZE
+                            : min_dim;
+    profile.output_size = profile.crop_size;
+    profile.smooth_downscale = false;
     break;
-  case 11:
-    profile.crop_percent = 94;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
+  case QR_SCALE_WIDE_BOX640:
+    profile.crop_size = min_dim;
+    profile.output_size = (min_dim >= CAMERA_DECODE_RESCUE_SIZE)
+                              ? CAMERA_DECODE_RESCUE_SIZE
+                              : min_dim;
+    profile.smooth_downscale = (profile.crop_size > profile.output_size);
     break;
-  case 15:
-    profile.output_size = CAMERA_DECODE_RESCUE_SIZE;
-    profile.crop_percent = 96;
-    profile.smooth_downscale = true;
-    profile.rescue_profile = true;
-    break;
+  case QR_SCALE_WIDE_BOX480:
   default:
+    profile.scale_mode = QR_SCALE_WIDE_BOX480;
+    profile.crop_size = min_dim;
+    profile.output_size =
+        (min_dim >= CAMERA_DECODE_SIZE) ? CAMERA_DECODE_SIZE : min_dim;
+    profile.smooth_downscale = (profile.crop_size > profile.output_size);
     break;
   }
 
   return profile;
+}
+
+static qr_decode_profile_t select_decode_profile(uint32_t frame_seq,
+                                                 uint32_t src_w, uint32_t src_h,
+                                                 bool sequence_locked,
+                                                 uint32_t miss_streak) {
+  if (qr_locked_scale_valid &&
+      (sequence_locked || miss_streak < QR_LOCK_RESET_MISS_STREAK)) {
+    return build_decode_profile(qr_locked_scale_mode, src_w, src_h,
+                                miss_streak >= QR_EARLY_RESCUE_MISS_STREAK);
+  }
+
+  if (miss_streak >= QR_LOCK_RESET_MISS_STREAK) {
+    qr_locked_scale_valid = false;
+    qr_locked_engine = QR_ENGINE_NONE;
+  }
+
+  qr_scale_mode_t mode = QR_SCALE_WIDE_BOX480;
+  bool rescue = false;
+  uint32_t slot = frame_seq % QR_RESCUE_PROFILE_PERIOD;
+  if (slot == (QR_RESCUE_PROFILE_PERIOD - 1) &&
+      miss_streak >= QR_EARLY_RESCUE_MISS_STREAK) {
+    mode = (miss_streak >= QR_AGGRESSIVE_RESCUE_MISS_STREAK)
+               ? QR_SCALE_WIDE_BOX640
+               : QR_SCALE_CROP640_1TO1;
+    rescue = true;
+  } else if ((slot & 1U) == 1U) {
+    mode = QR_SCALE_CROP480_1TO1;
+  }
+
+  return build_decode_profile(mode, src_w, src_h, rescue);
+}
+
+static void yuv420_extract_gray_crop(const uint8_t *yuv_buf,
+                                     uint8_t *gray_data, uint32_t src_w,
+                                     uint32_t src_h, uint32_t crop,
+                                     uint32_t crop_ox, uint32_t crop_oy,
+                                     uint32_t dst_size, bool smooth_downscale) {
+  if (!yuv_buf || !gray_data || src_w == 0 || src_h == 0 || crop == 0 ||
+      dst_size == 0 || dst_size > CAMERA_DECODE_MAX_SIZE)
+    return;
+
+  if (crop_ox >= src_w || crop_oy >= src_h)
+    return;
+  if (crop_ox + crop > src_w)
+    crop = src_w - crop_ox;
+  if (crop_oy + crop > src_h)
+    crop = src_h - crop_oy;
+
+  // ESP32-P4 ISP/PPA YUV420 uses packed O_UYY_E_VYY layout:
+  // odd/even rows alternate U Y0 Y1 ... and V Y0 Y1 ... (stride = src_w * 3 / 2).
+  const size_t src_stride = ((size_t)src_w * 3) / 2;
+
+  if (crop == dst_size && (crop_ox & 1U) == 0 && (dst_size & 1U) == 0) {
+    const size_t x_byte_off = (size_t)(crop_ox >> 1) * 3;
+    for (uint32_t y = 0; y < dst_size; y++) {
+      const uint8_t *row =
+          yuv_buf + (size_t)(crop_oy + y) * src_stride + x_byte_off;
+      uint8_t *dst = gray_data + (size_t)y * dst_size;
+      for (uint32_t x = 0; x < dst_size; x += 2) {
+        dst[x] = row[1];
+        dst[x + 1] = row[2];
+        row += 3;
+      }
+    }
+    return;
+  }
+
+  if (smooth_downscale && crop == dst_size * 2 && (crop_ox & 1U) == 0) {
+    const size_t x_byte_off = (size_t)(crop_ox >> 1) * 3;
+    for (uint32_t y = 0; y < dst_size; y++) {
+      const uint8_t *r0 =
+          yuv_buf + (size_t)(crop_oy + y * 2) * src_stride + x_byte_off;
+      const uint8_t *r1 = r0 + src_stride;
+      uint8_t *dst = gray_data + (size_t)y * dst_size;
+      for (uint32_t x = 0; x < dst_size; x++) {
+        dst[x] = (uint8_t)((r0[1] + r0[2] + r1[1] + r1[2] + 2) >> 2);
+        r0 += 3;
+        r1 += 3;
+      }
+    }
+    return;
+  }
+
+  static uint16_t yuv_x_offsets[CAMERA_DECODE_MAX_SIZE];
+  static uint16_t yuv_y_offsets[CAMERA_DECODE_MAX_SIZE];
+  static uint32_t yuv_cached_src_w, yuv_cached_src_h, yuv_cached_crop;
+  static uint32_t yuv_cached_ox, yuv_cached_oy, yuv_cached_dst;
+
+  if (yuv_cached_src_w != src_w || yuv_cached_src_h != src_h ||
+      yuv_cached_crop != crop || yuv_cached_ox != crop_ox ||
+      yuv_cached_oy != crop_oy || yuv_cached_dst != dst_size) {
+    for (uint32_t x = 0; x < dst_size; x++) {
+      uint32_t sx = crop_ox + (x * crop) / dst_size;
+      yuv_x_offsets[x] = (uint16_t)((sx < src_w) ? sx : (src_w - 1));
+    }
+    for (uint32_t y = 0; y < dst_size; y++) {
+      uint32_t sy = crop_oy + (y * crop) / dst_size;
+      yuv_y_offsets[y] = (uint16_t)((sy < src_h) ? sy : (src_h - 1));
+    }
+    yuv_cached_src_w = src_w;
+    yuv_cached_src_h = src_h;
+    yuv_cached_crop = crop;
+    yuv_cached_ox = crop_ox;
+    yuv_cached_oy = crop_oy;
+    yuv_cached_dst = dst_size;
+  }
+
+  uint32_t crop_x_max = crop_ox + crop - 1;
+  uint32_t crop_y_max = crop_oy + crop - 1;
+  for (uint32_t y = 0; y < dst_size; y++) {
+    uint16_t sy = yuv_y_offsets[y];
+    const uint8_t *r0 = yuv_buf + (size_t)sy * src_stride;
+    const uint8_t *r1 =
+        yuv_buf + (size_t)((sy + 1 <= crop_y_max) ? (sy + 1) : sy) * src_stride;
+    uint8_t *dst = gray_data + (size_t)y * dst_size;
+    if (smooth_downscale) {
+      for (uint32_t x = 0; x < dst_size; x++) {
+        uint16_t sx = yuv_x_offsets[x];
+        uint16_t sx1 = (sx + 1 <= crop_x_max) ? (sx + 1) : sx;
+        uint32_t b0 = sx + (sx >> 1) + 1;
+        uint32_t b1 = sx1 + (sx1 >> 1) + 1;
+        dst[x] = (uint8_t)((r0[b0] + r0[b1] + r1[b0] + r1[b1] + 2) >> 2);
+      }
+    } else {
+      for (uint32_t x = 0; x < dst_size; x++) {
+        uint16_t sx = yuv_x_offsets[x];
+        dst[x] = r0[sx + (sx >> 1) + 1];
+      }
+    }
+  }
 }
 
 static uint8_t rgb565_luma_fallback(uint16_t pixel) {
@@ -986,12 +1145,14 @@ static bool handle_decoded_qr_payload(const uint8_t *payload, int payload_len) {
 }
 
 static bool process_zbar_result(const uint8_t *gray_data, uint32_t width,
-                                uint32_t height, bool dense_mode) {
+                                uint32_t height, bool dense_mode,
+                                bool test_inverted) {
   if (!qr_zbar_decoder || !qr_decode_result || !gray_data || width == 0 ||
       height == 0)
     return false;
 
   zbar_qr_decoder_set_dense_mode(qr_zbar_decoder, dense_mode);
+  zbar_qr_decoder_set_test_inverted(qr_zbar_decoder, test_inverted);
 
   if (!zbar_qr_decode_grayscale(qr_zbar_decoder, gray_data, (int)width,
                                 (int)height, qr_decode_result))
@@ -1001,79 +1162,102 @@ static bool process_zbar_result(const uint8_t *gray_data, uint32_t width,
                                    qr_decode_result->data.payload_len);
 }
 
-static bool qr_decoder_ensure_size(uint32_t width, uint32_t height) {
-  if (!qr_decoder || width == 0 || height == 0)
+static bool process_zxing_result(const uint8_t *gray_data, uint32_t width,
+                                 uint32_t height, bool try_harder,
+                                 bool try_invert, bool try_denoise) {
+  if (!qr_decode_result || !gray_data || width == 0 || height == 0)
     return false;
-  if (qr_decoder_width == width && qr_decoder_height == height)
-    return true;
-  if (k_quirc_resize(qr_decoder, (int)width, (int)height) < 0) {
-    ESP_LOGW(TAG, "Failed to resize QR decoder to %" PRIu32 "x%" PRIu32,
-             width, height);
+
+  int len = zxing_qr_decode(gray_data, (int)width, (int)height, try_harder,
+                            try_invert, try_denoise,
+                            qr_decode_result->data.payload,
+                            (int)sizeof(qr_decode_result->data.payload) - 1);
+  if (len <= 0)
     return false;
-  }
-  qr_decoder_width = width;
-  qr_decoder_height = height;
-  return true;
+
+  qr_decode_result->valid = true;
+  qr_decode_result->data.data_type = K_QUIRC_DATA_TYPE_BYTE;
+  qr_decode_result->data.payload_len = len;
+  qr_decode_result->data.payload[len] = 0;
+
+  return handle_decoded_qr_payload(qr_decode_result->data.payload, len);
 }
 
-static bool should_run_slow_fallback(uint32_t frame_seq) {
-  if (!qr_zbar_decoder || !qr_parser)
-    return true;
+static bool try_decode_grayscale_frame(const uint8_t *gray_buf, uint32_t width,
+                                       uint32_t height, uint32_t frame_seq,
+                                       bool rescue_mode,
+                                       qr_decode_engine_t *engine_out) {
+  bool periodic_inv =
+      rescue_mode || ((frame_seq % QR_INVERTED_FALLBACK_PERIOD) == 0);
+  bool zbar_dense = rescue_mode && qr_parser &&
+                    qr_parser->format == FORMAT_NONE;
+  bool zxing_try_harder = rescue_mode && (width <= CAMERA_DECODE_SIZE);
+  bool prefer_zbar = (qr_locked_engine == QR_ENGINE_ZBAR);
+  bool run_zbar_fallback = rescue_mode || ((frame_seq & 3U) == 0);
 
-  // Once an animated multipart wallet sequence has started, prefer sampling more
-  // fresh frames. ZBar handles these screen-rendered QR styles well; quirc +
-  // dilation is more useful before the format is known.
-  if (qr_parser->format == FORMAT_UR || qr_parser->format == FORMAT_RELAY ||
-      qr_parser->format == FORMAT_TP_MULTI)
-    return false;
+  bool zbar_ok = false;
+  bool zxing_ok = false;
 
-  if (qr_parser->format > FORMAT_NONE)
-    return true;
-
-  return (frame_seq % QR_SLOW_FALLBACK_PERIOD) == 0;
-}
-
-static bool process_quirc_results(qr_scan_diag_t *diag, uint32_t radius,
-                                  const k_quirc_debug_info_t *debug) {
-  if (!qr_decoder)
-    return false;
-
-  bool got_payload = false;
-  if (!qr_decode_result)
-    return false;
-
-  int num_codes = k_quirc_count(qr_decoder);
-  for (int i = 0; i < num_codes; i++) {
-    if (closing || destruction_in_progress)
-      break;
-
-    k_quirc_error_t err = k_quirc_decode(qr_decoder, i, qr_decode_result);
-    if (diag) {
-      diag->decode_attempts++;
-      if (err != K_QUIRC_SUCCESS) {
-        diag->last_error = err;
-        diag->last_error_radius = radius;
-#ifdef K_QUIRC_DEBUG
-        if (debug && i < debug->num_grids) {
-          diag->last_error_grid_size = debug->grids[i].grid_size;
-          diag->last_error_timing_bias = debug->grids[i].timing_bias;
-        }
-#else
-        (void)debug;
-#endif
+  if (!prefer_zbar) {
+    zxing_ok = process_zxing_result(gray_buf, width, height, zxing_try_harder,
+                                    rescue_mode, false);
+    if (zxing_ok) {
+      if (engine_out)
+        *engine_out = QR_ENGINE_ZXING;
+      return true;
+    }
+    if (closing || destruction_in_progress || scan_completed)
+      return false;
+    if (run_zbar_fallback) {
+      zbar_ok = process_zbar_result(gray_buf, width, height, zbar_dense,
+                                    periodic_inv);
+      if (zbar_ok) {
+        if (engine_out)
+          *engine_out = QR_ENGINE_ZBAR;
+        return true;
       }
     }
-    if (err != K_QUIRC_SUCCESS || !qr_decode_result->valid)
-      continue;
-
-    got_payload =
-        handle_decoded_qr_payload(qr_decode_result->data.payload,
-                                  qr_decode_result->data.payload_len);
-    if (scan_completed)
-      break;
+  } else {
+    zbar_ok = process_zbar_result(gray_buf, width, height, zbar_dense,
+                                  periodic_inv);
+    if (zbar_ok) {
+      if (engine_out)
+        *engine_out = QR_ENGINE_ZBAR;
+      return true;
+    }
+    if (closing || destruction_in_progress || scan_completed)
+      return false;
+    zxing_ok = process_zxing_result(gray_buf, width, height, zxing_try_harder,
+                                    rescue_mode, false);
+    if (zxing_ok) {
+      if (engine_out)
+        *engine_out = QR_ENGINE_ZXING;
+      return true;
+    }
   }
 
-  return got_payload;
+  return false;
+}
+
+static bool extract_frame_profile_gray(const qr_frame_data_t *frame_data,
+                                       const qr_decode_profile_t *profile,
+                                       uint8_t *dst) {
+  if (!frame_data || !profile || !dst)
+    return false;
+  uint32_t crop_ox = (frame_data->width - profile->crop_size) / 2;
+  uint32_t crop_oy = (frame_data->height - profile->crop_size) / 2;
+  if (frame_data->is_yuv420) {
+    yuv420_extract_gray_crop(frame_data->frame_data, dst, frame_data->width,
+                             frame_data->height, profile->crop_size, crop_ox,
+                             crop_oy, profile->output_size,
+                             profile->smooth_downscale);
+  } else {
+    rgb565_crop_to_grayscale(frame_data->frame_data, dst, frame_data->width,
+                             frame_data->height, profile->crop_size, crop_ox,
+                             crop_oy, profile->output_size,
+                             profile->smooth_downscale);
+  }
+  return true;
 }
 
 static void qr_decode_task(void *pvParameters) {
@@ -1113,122 +1297,112 @@ static void qr_decode_task(void *pvParameters) {
 #endif
 
     static uint32_t dot_retry_frame = 0;
+    static uint32_t rescue_phase = 0;
     static uint32_t decode_frame_seq = 0;
     uint32_t frame_seq = decode_frame_seq++;
     bool got_payload = false;
-    bool prelock_rescue =
-        frame_data.rescue_profile &&
-        !__atomic_load_n(&qr_payload_seen, __ATOMIC_ACQUIRE);
-    bool run_slow_fallback = should_run_slow_fallback(frame_seq) || prelock_rescue;
-    bool quirc_ready =
-        run_slow_fallback &&
-        qr_decoder_ensure_size(frame_data.width, frame_data.height);
-    bool preprocess_ready =
-        quirc_ready &&
-        prelock_rescue &&
-        ensure_qr_preprocess_buffer(frame_data.width, frame_data.height);
-    uint32_t retry_radius = 0;
-    if (prelock_rescue && preprocess_ready) {
-      retry_radius =
-          (dot_retry_frame++ % QR_DOT_RETRY_DILATE_RADIUS_MAX) + 1;
-    }
+    bool payload_seen = __atomic_load_n(&qr_payload_seen, __ATOMIC_ACQUIRE);
+    bool sequence_locked =
+        __atomic_load_n(&qr_sequence_locked, __ATOMIC_ACQUIRE);
+    uint32_t miss_streak =
+        __atomic_load_n(&qr_decode_miss_streak, __ATOMIC_ACQUIRE);
 
-    bool run_contrast_retry = prelock_rescue && quirc_ready;
-    int pass_count = 1 + (retry_radius ? 1 : 0) +
-                     (run_contrast_retry ? 1 : 0);
-    for (int pass = 0; pass < pass_count && !got_payload; pass++) {
-      bool contrast_retry =
-          run_contrast_retry && pass == (pass_count - 1);
-      uint32_t dot_radius =
-          (!contrast_retry && pass > 0 && retry_radius) ? retry_radius : 0;
+    qr_decode_profile_t profile = select_decode_profile(
+        frame_seq, frame_data.width, frame_data.height, sequence_locked,
+        miss_streak);
 
 #ifdef QR_PERF_DEBUG
-      gray_start = esp_timer_get_time();
+    gray_start = esp_timer_get_time();
 #endif
-      const uint8_t *zbar_buf = frame_data.frame_data;
-      uint8_t *qr_buf = NULL;
-      if (contrast_retry) {
-        qr_buf = k_quirc_begin(qr_decoder, NULL, NULL);
-        if (!qr_buf)
-          break;
-        memcpy(qr_buf, frame_data.frame_data,
-               (size_t)frame_data.width * frame_data.height);
-        if (!normalize_grayscale_contrast(qr_buf, frame_data.width,
-                                          frame_data.height))
-          continue;
-        zbar_buf = qr_buf;
-      } else if (dot_radius > 0 && preprocess_ready) {
-        qr_buf = k_quirc_begin(qr_decoder, NULL, NULL);
-        if (!qr_buf)
-          break;
-        memcpy(qr_buf, frame_data.frame_data,
-               (size_t)frame_data.width * frame_data.height);
-        dilate_dark_grayscale(qr_buf, qr_preprocess_buffer, frame_data.width,
-                              frame_data.height, dot_radius);
-        zbar_buf = qr_buf;
-      } else if (dot_radius > 0) {
-        break;
-      }
-
-      bool zbar_dense_mode = prelock_rescue && qr_parser &&
-                             qr_parser->format == FORMAT_NONE;
-      got_payload = process_zbar_result(zbar_buf, frame_data.width,
-                                        frame_data.height, zbar_dense_mode);
-      if (got_payload || closing || destruction_in_progress || scan_completed)
-        break;
-
-      if (!run_slow_fallback) {
-        break;
-      }
-      if (!quirc_ready) {
-        break;
-      }
-
-      if (dot_radius > 0) {
-        if (got_payload || closing || destruction_in_progress ||
-            scan_completed)
-          break;
-      }
-      if (!qr_buf) {
-        qr_buf = k_quirc_begin(qr_decoder, NULL, NULL);
-        if (!qr_buf)
-          break;
-        memcpy(qr_buf, frame_data.frame_data,
-               (size_t)frame_data.width * frame_data.height);
-      }
+    extract_frame_profile_gray(&frame_data, &profile, decode_buffer);
 #ifdef QR_PERF_DEBUG
-      gray_end = esp_timer_get_time();
-      quirc_start = esp_timer_get_time();
-#endif
-      bool find_inverted =
-          pass == 0 &&
-          (frame_data.rescue_profile ||
-           ((frame_seq % QR_INVERTED_FALLBACK_PERIOD) == 0));
-      k_quirc_end(qr_decoder, find_inverted);
-#ifdef QR_PERF_DEBUG
-      quirc_end = esp_timer_get_time();
+    gray_end = esp_timer_get_time();
+    quirc_start = gray_end;
 #endif
 
-      got_payload = process_quirc_results(NULL, dot_radius, NULL);
-      if (closing || destruction_in_progress || scan_completed)
-        break;
+    qr_decode_engine_t winning_engine = QR_ENGINE_NONE;
+    qr_scale_mode_t winning_scale = profile.scale_mode;
+    got_payload = try_decode_grayscale_frame(
+        decode_buffer, profile.output_size, profile.output_size, frame_seq,
+        profile.rescue_profile, &winning_engine);
+
+    // Periodic single-pass rescue when no payload has been seen yet.
+    if (profile.rescue_profile && !got_payload && !payload_seen && !closing &&
+        !destruction_in_progress) {
+      uint32_t phase = rescue_phase++ % 3;
+      if (phase == 0) {
+        qr_decode_profile_t native_profile = build_decode_profile(
+            QR_SCALE_CROP480_1TO1, frame_data.width, frame_data.height, true);
+        extract_frame_profile_gray(&frame_data, &native_profile, decode_buffer);
+        if (process_zxing_result(decode_buffer, native_profile.output_size,
+                                 native_profile.output_size, true, true,
+                                 false)) {
+          got_payload = true;
+          winning_engine = QR_ENGINE_ZXING;
+          winning_scale = QR_SCALE_CROP480_1TO1;
+        }
+      } else if (phase == 1 &&
+                 ensure_qr_preprocess_buffer(CAMERA_DECODE_SIZE,
+                                             CAMERA_DECODE_SIZE)) {
+        qr_decode_profile_t dilate_profile = build_decode_profile(
+            QR_SCALE_WIDE_BOX480, frame_data.width, frame_data.height, true);
+        uint32_t retry_radius =
+            (dot_retry_frame++ % QR_DOT_RETRY_DILATE_RADIUS_MAX) + 1;
+        extract_frame_profile_gray(&frame_data, &dilate_profile, decode_buffer);
+        dilate_dark_grayscale(decode_buffer, qr_preprocess_buffer,
+                              dilate_profile.output_size,
+                              dilate_profile.output_size, retry_radius);
+        if (process_zbar_result(decode_buffer, dilate_profile.output_size,
+                                dilate_profile.output_size, true, true)) {
+          got_payload = true;
+          winning_engine = QR_ENGINE_ZBAR;
+          winning_scale = QR_SCALE_WIDE_BOX480;
+        } else if (process_zxing_result(decode_buffer,
+                                        dilate_profile.output_size,
+                                        dilate_profile.output_size, true, false,
+                                        false)) {
+          got_payload = true;
+          winning_engine = QR_ENGINE_ZXING;
+          winning_scale = QR_SCALE_WIDE_BOX480;
+        }
+      } else {
+        qr_decode_profile_t contrast_profile = build_decode_profile(
+            QR_SCALE_WIDE_BOX480, frame_data.width, frame_data.height, true);
+        extract_frame_profile_gray(&frame_data, &contrast_profile,
+                                   decode_buffer);
+        if (normalize_grayscale_contrast(decode_buffer,
+                                         contrast_profile.output_size,
+                                         contrast_profile.output_size) &&
+            process_zxing_result(decode_buffer, contrast_profile.output_size,
+                                 contrast_profile.output_size, true, true,
+                                 true)) {
+          got_payload = true;
+          winning_engine = QR_ENGINE_ZXING;
+          winning_scale = QR_SCALE_WIDE_BOX480;
+        }
+      }
     }
 
 #ifdef QR_PERF_DEBUG
-      int64_t frame_end = esp_timer_get_time();
-      __atomic_add_fetch(&perf_metrics.decode_frames, 1, __ATOMIC_RELAXED);
-      __atomic_add_fetch(&perf_metrics.total_grayscale_time_us,
-                         (gray_end - gray_start), __ATOMIC_RELAXED);
-      __atomic_add_fetch(&perf_metrics.total_quirc_time_us,
-                         (quirc_end - quirc_start), __ATOMIC_RELAXED);
-      __atomic_add_fetch(&perf_metrics.total_decode_time_us,
-                         (frame_end - frame_start), __ATOMIC_RELAXED);
+    quirc_end = esp_timer_get_time();
+    int64_t frame_end = quirc_end;
+    __atomic_add_fetch(&perf_metrics.decode_frames, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&perf_metrics.total_grayscale_time_us,
+                       (gray_end - gray_start), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&perf_metrics.total_quirc_time_us,
+                       (quirc_end - quirc_start), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&perf_metrics.total_decode_time_us,
+                       (frame_end - frame_start), __ATOMIC_RELAXED);
 #endif
 
     if (frame_data.uses_decode_slot)
       __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
 
     if (got_payload) {
+      qr_locked_scale_mode = winning_scale;
+      qr_locked_scale_valid = true;
+      if (winning_engine != QR_ENGINE_NONE)
+        qr_locked_engine = winning_engine;
       __atomic_store_n(&qr_decode_miss_streak, 0, __ATOMIC_RELEASE);
     } else if (!closing && !destruction_in_progress && !scan_completed) {
       __atomic_add_fetch(&qr_decode_miss_streak, 1, __ATOMIC_RELAXED);
@@ -1242,8 +1416,8 @@ static void qr_decode_task(void *pvParameters) {
 
 static bool qr_decoder_init(uint32_t width, uint32_t height) {
 
-  // Build direct RGB565->grayscale LUT (64KB) for single-lookup conversion.
-  if (!rgb565_gray_lut) {
+  // Build RGB565->grayscale LUT (64KB) only when camera delivers RGB565.
+  if (camera_pixel_format != APP_VIDEO_FMT_YUV420 && !rgb565_gray_lut) {
     rgb565_gray_lut = heap_caps_malloc(65536, MALLOC_CAP_SPIRAM);
     if (rgb565_gray_lut) {
       for (uint32_t i = 0; i < 65536; i++) {
@@ -1262,20 +1436,10 @@ static bool qr_decoder_init(uint32_t width, uint32_t height) {
     }
   }
 
-  qr_decoder = k_quirc_new();
-  if (!qr_decoder) {
-    ESP_LOGE(TAG, "Failed to create QR decoder");
-    goto error;
-  }
-
   qr_zbar_decoder = zbar_qr_decoder_create();
   if (!qr_zbar_decoder)
-    ESP_LOGW(TAG, "Failed to create zbar QR fallback decoder");
+    ESP_LOGW(TAG, "Failed to create zbar QR decoder");
 
-  if (k_quirc_resize(qr_decoder, width, height) < 0) {
-    ESP_LOGE(TAG, "Failed to resize QR decoder");
-    goto error;
-  }
   qr_decoder_width = width;
   qr_decoder_height = height;
 
@@ -1356,10 +1520,6 @@ error:
     vQueueDelete(qr_frame_queue);
     qr_frame_queue = NULL;
   }
-  if (qr_decoder) {
-    k_quirc_destroy(qr_decoder);
-    qr_decoder = NULL;
-  }
   qr_decoder_width = 0;
   qr_decoder_height = 0;
   if (qr_zbar_decoder) {
@@ -1403,10 +1563,6 @@ static void qr_decoder_cleanup(void) {
     qr_frame_queue = NULL;
   }
 
-  if (qr_decoder) {
-    k_quirc_destroy(qr_decoder);
-    qr_decoder = NULL;
-  }
   qr_decoder_width = 0;
   qr_decoder_height = 0;
   if (qr_zbar_decoder) {
@@ -1481,49 +1637,49 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
   if (preview_crop > CAMERA_SOURCE_CROP_CAP) {
     preview_crop = CAMERA_SOURCE_CROP_CAP;
   }
-  uint32_t crop_ox = (in_w - preview_crop) / 2;
-  uint32_t crop_oy = (in_h - preview_crop) / 2;
+  preview_crop &= ~1U;
+  uint32_t crop_ox = ((in_w - preview_crop) / 2) & ~1U;
+  uint32_t crop_oy = ((in_h - preview_crop) / 2) & ~1U;
 
+  bool is_yuv420 = (camera_pixel_format == APP_VIDEO_FMT_YUV420);
   bool decode_ready = false;
-  qr_decode_profile_t decode_profile = {
-      .output_size = CAMERA_DECODE_SIZE,
-      .crop_percent = 100,
-      .smooth_downscale = false,
-      .rescue_profile = false,
-  };
+  uint32_t copy_w = in_w;
+  uint32_t copy_h = in_h;
   if (qr_frame_queue && !settings_active && !closing &&
       !__atomic_load_n(&decode_frame_in_flight, __ATOMIC_ACQUIRE)) {
-    __atomic_store_n(&decode_frame_in_flight, true, __ATOMIC_RELEASE);
-    bool payload_seen =
-        __atomic_load_n(&qr_payload_seen, __ATOMIC_ACQUIRE);
-    bool sequence_locked =
-        __atomic_load_n(&qr_sequence_locked, __ATOMIC_ACQUIRE);
-    uint32_t miss_streak =
-        __atomic_load_n(&qr_decode_miss_streak, __ATOMIC_ACQUIRE);
-    decode_profile = select_decode_profile(decode_profile_seq++, payload_seen,
-                                           sequence_locked, miss_streak);
-    if (decode_profile.output_size > preview_crop)
-      decode_profile.output_size = preview_crop;
-    uint32_t decode_crop = preview_crop;
-    if (decode_profile.crop_percent < 100) {
-      decode_crop = (preview_crop * decode_profile.crop_percent) / 100;
-      if (decode_crop < decode_profile.output_size)
-        decode_crop = decode_profile.output_size;
-      if (decode_crop > preview_crop)
-        decode_crop = preview_crop;
+    size_t full_bytes =
+        is_yuv420 ? (((size_t)in_w * in_h * 3) / 2) : ((size_t)in_w * in_h * 2);
+    if (camera_buf_len == 0 || full_bytes <= camera_buf_len) {
+      if (is_yuv420 && preview_crop >= 2 &&
+          (preview_crop < in_w || preview_crop < in_h)) {
+        size_t src_stride = ((size_t)in_w * 3) / 2;
+        size_t dst_stride = ((size_t)preview_crop * 3) / 2;
+        size_t x_byte_off = (size_t)(crop_ox >> 1) * 3;
+        size_t copy_bytes = (size_t)preview_crop * dst_stride;
+        if (ensure_capture_copy_buffer(copy_bytes)) {
+          __atomic_store_n(&decode_frame_in_flight, true, __ATOMIC_RELEASE);
+          const uint8_t *src =
+              camera_buf + (size_t)crop_oy * src_stride + x_byte_off;
+          uint8_t *dst = capture_copy_buffer;
+          for (uint32_t y = 0; y < preview_crop; y++) {
+            memcpy(dst, src, dst_stride);
+            src += src_stride;
+            dst += dst_stride;
+          }
+          copy_w = preview_crop;
+          copy_h = preview_crop;
+          decode_ready = true;
+        }
+      } else if (ensure_capture_copy_buffer(full_bytes)) {
+        __atomic_store_n(&decode_frame_in_flight, true, __ATOMIC_RELEASE);
+        memcpy(capture_copy_buffer, camera_buf, full_bytes);
+        decode_ready = true;
+      }
     }
-    uint32_t decode_crop_ox = (in_w - decode_crop) / 2;
-    uint32_t decode_crop_oy = (in_h - decode_crop) / 2;
-    rgb565_crop_to_grayscale(camera_buf, decode_buffer, in_w, in_h,
-                             decode_crop, decode_crop_ox, decode_crop_oy,
-                             decode_profile.output_size,
-                             decode_profile.smooth_downscale);
-    decode_ready = true;
   }
 
-  // Preview is intentionally low-frequency in scan mode. It is useful for
-  // aiming, but refreshing it every camera frame steals PPA/display bandwidth
-  // from animated QR decoding.
+  // Smooth PPA preview every few frames while keeping full frame bandwidth
+  // available for Core 1 decoding.
   static uint32_t preview_frame_seq = 0;
   uint32_t preview_period = preview_paused_for_payload
                                 ? CAMERA_PREVIEW_AFTER_PAYLOAD_FRAME_PERIOD
@@ -1532,7 +1688,7 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
       cam_ppa_client &&
       (settings_active || ((preview_frame_seq++ % preview_period) == 0));
   if (refresh_preview && display_buffer_a && display_buffer_b &&
-      current_display_buffer && !closing) {
+      current_display_buffer && !closing && preview_crop >= 2) {
     uint8_t *back_buffer = (current_display_buffer == display_buffer_a)
                                ? display_buffer_b
                                : display_buffer_a;
@@ -1546,7 +1702,10 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
         .in.block_h = preview_crop,
         .in.block_offset_x = crop_ox,
         .in.block_offset_y = crop_oy,
-        .in.srm_cm = PPA_SRM_COLOR_MODE_RGB565,
+        .in.srm_cm = is_yuv420 ? PPA_SRM_COLOR_MODE_YUV420
+                               : PPA_SRM_COLOR_MODE_RGB565,
+        .in.yuv_range = PPA_COLOR_RANGE_FULL,
+        .in.yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601,
         .out.buffer = back_buffer,
         .out.buffer_size = display_buffer_size,
         .out.pic_w = CAMERA_SCREEN_WIDTH,
@@ -1574,21 +1733,17 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
     }
   }
 
-  // QR decoder gets the decode crop selected for this frame. When that slot is
-  // still being decoded, keep the queued frame instead of replacing it with
-  // the lower-resolution preview.
   if (qr_frame_queue && decode_ready) {
     qr_frame_data_t dummy;
     while (xQueueReceive(qr_frame_queue, &dummy, 0) == pdTRUE) {
       if (dummy.uses_decode_slot)
         __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
     }
-    qr_frame_data_t frame_data = {.frame_data = decode_buffer,
-                                  .width = decode_profile.output_size,
-                                  .height = decode_profile.output_size,
-                                  .uses_decode_slot = true,
-                                  .rescue_profile =
-                                      decode_profile.rescue_profile};
+    qr_frame_data_t frame_data = {.frame_data = capture_copy_buffer,
+                                  .width = copy_w,
+                                  .height = copy_h,
+                                  .is_yuv420 = is_yuv420,
+                                  .uses_decode_slot = true};
     if (xQueueSend(qr_frame_queue, &frame_data, 0) != pdTRUE) {
       __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
     }
@@ -1656,10 +1811,25 @@ static void camera_init(void) {
 
   video_system_initialized = true;
 
-  camera_ctlr_handle = app_video_open(CAM_DEV_PATH, APP_VIDEO_FMT_RGB565);
+  camera_ctlr_handle = app_video_open(CAM_DEV_PATH, APP_VIDEO_FMT_YUV420);
+  if (camera_ctlr_handle < 0) {
+    ESP_LOGW(TAG, "YUV420 open failed, falling back to RGB565");
+    camera_ctlr_handle = app_video_open(CAM_DEV_PATH, APP_VIDEO_FMT_RGB565);
+  }
   if (camera_ctlr_handle < 0) {
     ESP_LOGE(TAG, "Failed to open camera device");
     return;
+  }
+  if (app_video_get_format(&camera_pixel_format) != ESP_OK) {
+    camera_pixel_format = APP_VIDEO_FMT_RGB565;
+  }
+  uint32_t cam_w = 0, cam_h = 0;
+  if (app_video_get_resolution(&cam_w, &cam_h) == ESP_OK && cam_w > 0 &&
+      cam_h > 0) {
+    size_t copy_bytes = (camera_pixel_format == APP_VIDEO_FMT_YUV420)
+                            ? (((size_t)cam_w * cam_h * 3) / 2)
+                            : ((size_t)cam_w * cam_h * 2);
+    (void)ensure_capture_copy_buffer(copy_bytes);
   }
 
 #if BSP_CAM_HAS_MOTOR
@@ -1782,6 +1952,9 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   active_frame_operations = 0;
   preview_paused_for_payload = false;
   decode_profile_seq = 0;
+  qr_locked_scale_valid = false;
+  qr_locked_scale_mode = QR_SCALE_WIDE_BOX480;
+  qr_locked_engine = QR_ENGINE_NONE;
   __atomic_store_n(&qr_payload_seen, false, __ATOMIC_RELEASE);
   __atomic_store_n(&qr_sequence_locked, false, __ATOMIC_RELEASE);
   __atomic_store_n(&qr_decode_miss_streak, 0, __ATOMIC_RELEASE);
@@ -1917,6 +2090,7 @@ void qr_scanner_page_destroy(void) {
     bsp_display_unlock();
 
   free_display_buffers();
+  free_capture_copy_buffer();
   free_decode_buffer();
 
   if (cam_ppa_client) {
@@ -1941,6 +2115,9 @@ void qr_scanner_page_destroy(void) {
   active_frame_operations = 0;
   preview_paused_for_payload = false;
   decode_profile_seq = 0;
+  qr_locked_scale_valid = false;
+  qr_locked_scale_mode = QR_SCALE_WIDE_BOX480;
+  qr_locked_engine = QR_ENGINE_NONE;
   __atomic_store_n(&qr_payload_seen, false, __ATOMIC_RELEASE);
   __atomic_store_n(&qr_sequence_locked, false, __ATOMIC_RELEASE);
   __atomic_store_n(&qr_decode_miss_streak, 0, __ATOMIC_RELEASE);

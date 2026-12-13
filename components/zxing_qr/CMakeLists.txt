@@ -1,0 +1,55 @@
+idf_component_register(
+    SRCS
+        "src/Barcode.cpp"
+        "src/BarcodeFormat.cpp"
+        "src/BitArray.cpp"
+        "src/BitMatrix.cpp"
+        "src/CharacterSet.cpp"
+        "src/Content.cpp"
+        "src/ECI.cpp"
+        "src/Error.cpp"
+        "src/GTIN.cpp"
+        "src/HRI.cpp"
+        "src/JSON.cpp"
+        "src/MultiFormatReader.cpp"
+        "src/ReadBarcode.cpp"
+        "src/ReedSolomon.cpp"
+        "src/Utf.cpp"
+        "src/BinaryBitmap.cpp"
+        "src/BitSource.cpp"
+        "src/ConcentricFinder.cpp"
+        "src/GlobalHistogramBinarizer.cpp"
+        "src/GridSampler.cpp"
+        "src/LocalGrid.cpp"
+        "src/HybridBinarizer.cpp"
+        "src/PerspectiveTransform.cpp"
+        "src/ResultPoint.cpp"
+        "src/TextDecoder.cpp"
+        "src/WhiteRectDetector.cpp"
+        "src/qrcode/QRBitMatrixParser.cpp"
+        "src/qrcode/QRCodecMode.cpp"
+        "src/qrcode/QRDataBlock.cpp"
+        "src/qrcode/QRDecoder.cpp"
+        "src/qrcode/QRDetector.cpp"
+        "src/qrcode/QRErrorCorrectionLevel.cpp"
+        "src/qrcode/QRFormatInformation.cpp"
+        "src/qrcode/QRMaskUtil.cpp"
+        "src/qrcode/QRReader.cpp"
+        "src/qrcode/QRVersion.cpp"
+        "src/zxing_qr_wrapper.cpp"
+    INCLUDE_DIRS
+        "include"
+    PRIV_INCLUDE_DIRS
+        "src"
+)
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ZXING_INTERNAL)
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    -std=gnu++20
+    -O2
+    -fno-exceptions
+    -fno-rtti
+    -ffunction-sections
+    -fdata-sections
+    -Wno-missing-field-initializers
+)

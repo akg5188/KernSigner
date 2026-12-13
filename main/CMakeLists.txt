@@ -136,7 +136,7 @@ idf_component_register(
         "smartcard/cert/test-ca.cert"
         "smartcard/cert/test-subca-satochip.cert"
     PRIV_REQUIRES lvgl ${TOUCH_DRIVER} wave_4b wave_35 wave_5 wave_43
-                  nvs_flash sd_card spiffs esp_partition video k_quirc zbar_qr
+                  nvs_flash sd_card spiffs esp_partition video k_quirc zbar_qr zxing_qr
                   esp_driver_ppa esp_app_format efuse esp_security esp_timer
                   esp_driver_i2c esp_driver_spi
                   heap mbedtls usb bbqr libwally-core cUR

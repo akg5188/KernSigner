@@ -38,6 +38,37 @@ static void show_pin_gate(void);
 #define KSIG_SMARTCARD_BOOT_PROBE 0
 #endif
 
+static const char *reset_reason_name(esp_reset_reason_t reason) {
+  switch (reason) {
+  case ESP_RST_POWERON:
+    return "POWERON";
+  case ESP_RST_EXT:
+    return "EXT";
+  case ESP_RST_SW:
+    return "SW";
+  case ESP_RST_PANIC:
+    return "PANIC";
+  case ESP_RST_INT_WDT:
+    return "INT_WDT";
+  case ESP_RST_TASK_WDT:
+    return "TASK_WDT";
+  case ESP_RST_WDT:
+    return "WDT";
+  case ESP_RST_DEEPSLEEP:
+    return "DEEPSLEEP";
+  case ESP_RST_BROWNOUT:
+    return "BROWNOUT";
+  case ESP_RST_SDIO:
+    return "SDIO";
+  case ESP_RST_USB:
+    return "USB";
+  case ESP_RST_JTAG:
+    return "JTAG";
+  default:
+    return "UNKNOWN";
+  }
+}
+
 static void clear_sensitive_session(void) {
   mnemonic_slots_clear_all();
   wallet_unload();
@@ -45,6 +76,8 @@ static void clear_sensitive_session(void) {
 }
 
 static void start_locked_poweroff_guard(void) {
+  if (!bsp_pmic_is_available())
+    return;
   session_start_protected(0, PIN_DEFAULT_POWER_OFF_TIMEOUT_SEC);
 }
 
@@ -62,8 +95,11 @@ static void start_signer_shell(void) {
   signer_shell_create(s_main_screen);
 
   uint16_t timeout = pin_get_session_timeout();
-  if (timeout > 0)
-    session_start_protected(timeout, PIN_DEFAULT_POWER_OFF_TIMEOUT_SEC);
+  if (timeout > 0) {
+    uint16_t poweroff_timeout =
+        bsp_pmic_is_available() ? PIN_DEFAULT_POWER_OFF_TIMEOUT_SEC : 0;
+    session_start_protected(timeout, poweroff_timeout);
+  }
 }
 
 static void pin_gate_complete(void) {
@@ -97,6 +133,10 @@ static void session_expired_handler(void) {
 static void session_poweroff_handler(void) {
   ESP_LOGW(TAG, "Inactivity power-off protection requested");
   clear_sensitive_session();
+  if (!bsp_pmic_is_available()) {
+    show_pin_gate();
+    return;
+  }
   (void)bsp_pmic_init();
   if (bsp_pmic_power_off() == ESP_OK)
     return;
@@ -122,6 +162,9 @@ static void smartcard_boot_probe_task(void *arg) {
 #endif
 
 void app_main(void) {
+  esp_reset_reason_t reset_reason = esp_reset_reason();
+  ESP_LOGI(TAG, "Boot reset reason: %s (%d)", reset_reason_name(reset_reason),
+           (int)reset_reason);
   ESP_ERROR_CHECK(bsp_wireless_disable());
 
   // Initialize NVS for persistent settings

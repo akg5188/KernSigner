@@ -120,6 +120,16 @@ esp_err_t app_video_get_bufs(int fb_num, void **fb);
 uint32_t app_video_get_buf_size(void);
 
 /**
+ * @brief Get the active video pixel format.
+ *
+ * Retrieves the pixel format negotiated when app_video_open() succeeded.
+ *
+ * @param fmt Pointer to store the active video format.
+ * @return ESP_OK on success, or ESP_FAIL if invalid/unopened.
+ */
+esp_err_t app_video_get_format(video_fmt_t *fmt);
+
+/**
  * @brief Get the current video resolution.
  *
  * Retrieves the current width and height of the video stream.
