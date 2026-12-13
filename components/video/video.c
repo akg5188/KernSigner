@@ -555,6 +555,11 @@ esp_err_t app_video_close(int fd) {
     }
   }
 
+  // Ensure OV5647 enters software standby when closed (boards without PWDN pin).
+  if (s_sensor_sccb) {
+    (void)esp_sccb_transmit_reg_a16v8(s_sensor_sccb, 0x0100, 0x00);
+  }
+
   if (app_video.event_group) {
     vEventGroupDelete(app_video.event_group);
     app_video.event_group = NULL;

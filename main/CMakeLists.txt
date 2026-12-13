@@ -108,21 +108,25 @@ set(SOURCES
     "utils/bip39_filter.c"
 )
 
-# Select touch driver based on board
+# Select touch driver and board component based on board
 if(CONFIG_KSIG_BOARD_WAVE_4B)
     set(TOUCH_DRIVER esp_lcd_touch_gt911)
+    set(BOARD_COMPONENT wave_4b)
     set(FONT_POLICY_WIDTH 720)
     set(FONT_POLICY_HEIGHT 720)
 elseif(CONFIG_KSIG_BOARD_WAVE_35)
     set(TOUCH_DRIVER esp_lcd_touch_ft5x06)
+    set(BOARD_COMPONENT wave_35)
     set(FONT_POLICY_WIDTH 320)
     set(FONT_POLICY_HEIGHT 480)
 elseif(CONFIG_KSIG_BOARD_WAVE_5)
     set(TOUCH_DRIVER esp_lcd_touch_gt911)
+    set(BOARD_COMPONENT wave_5)
     set(FONT_POLICY_WIDTH 720)
     set(FONT_POLICY_HEIGHT 1280)
 elseif(CONFIG_KSIG_BOARD_WAVE_43)
     set(TOUCH_DRIVER esp_lcd_touch_gt911)
+    set(BOARD_COMPONENT wave_43)
     set(FONT_POLICY_WIDTH 480)
     set(FONT_POLICY_HEIGHT 800)
 endif()
@@ -135,7 +139,7 @@ idf_component_register(
         "smartcard/cert/subca-satochip.cert"
         "smartcard/cert/test-ca.cert"
         "smartcard/cert/test-subca-satochip.cert"
-    PRIV_REQUIRES lvgl ${TOUCH_DRIVER} wave_4b wave_35 wave_5 wave_43
+    PRIV_REQUIRES lvgl ${TOUCH_DRIVER} ${BOARD_COMPONENT}
                   nvs_flash sd_card spiffs esp_partition video k_quirc zbar_qr zxing_qr
                   esp_driver_ppa esp_app_format efuse esp_security esp_timer
                   esp_driver_i2c esp_driver_spi

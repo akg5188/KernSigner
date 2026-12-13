@@ -109,6 +109,7 @@ typedef struct {
   uint32_t width;
   uint32_t height;
   bool is_yuv420;
+  bool is_gray8;
   bool uses_decode_slot;
 } qr_frame_data_t;
 
@@ -1254,6 +1255,91 @@ static bool try_decode_grayscale_frame(const uint8_t *gray_buf, uint32_t width,
   return false;
 }
 
+static void gray8_extract_gray_crop(const uint8_t *gray_src, uint8_t *gray_dst,
+                                    uint32_t src_w, uint32_t src_h,
+                                    uint32_t crop, uint32_t crop_ox,
+                                    uint32_t crop_oy, uint32_t dst_size,
+                                    bool smooth_downscale) {
+  if (!gray_src || !gray_dst || src_w == 0 || src_h == 0 || crop == 0 ||
+      dst_size == 0 || dst_size > CAMERA_DECODE_MAX_SIZE)
+    return;
+
+  if (crop_ox >= src_w || crop_oy >= src_h)
+    return;
+  if (crop_ox + crop > src_w)
+    crop = src_w - crop_ox;
+  if (crop_oy + crop > src_h)
+    crop = src_h - crop_oy;
+
+  if (crop == dst_size) {
+    for (uint32_t y = 0; y < dst_size; y++) {
+      memcpy(gray_dst + (size_t)y * dst_size,
+             gray_src + (size_t)(crop_oy + y) * src_w + crop_ox, dst_size);
+    }
+    return;
+  }
+
+  if (smooth_downscale && crop == dst_size * 2) {
+    for (uint32_t y = 0; y < dst_size; y++) {
+      const uint8_t *r0 =
+          gray_src + (size_t)(crop_oy + y * 2) * src_w + crop_ox;
+      const uint8_t *r1 = r0 + src_w;
+      uint8_t *dst = gray_dst + (size_t)y * dst_size;
+      for (uint32_t x = 0; x < dst_size; x++) {
+        dst[x] = (uint8_t)((r0[0] + r0[1] + r1[0] + r1[1] + 2) >> 2);
+        r0 += 2;
+        r1 += 2;
+      }
+    }
+    return;
+  }
+
+  static uint16_t gray_x_offsets[CAMERA_DECODE_MAX_SIZE];
+  static uint16_t gray_y_offsets[CAMERA_DECODE_MAX_SIZE];
+  static uint32_t gray_cached_src_w, gray_cached_src_h, gray_cached_crop;
+  static uint32_t gray_cached_ox, gray_cached_oy, gray_cached_dst;
+
+  if (gray_cached_src_w != src_w || gray_cached_src_h != src_h ||
+      gray_cached_crop != crop || gray_cached_ox != crop_ox ||
+      gray_cached_oy != crop_oy || gray_cached_dst != dst_size) {
+    for (uint32_t x = 0; x < dst_size; x++) {
+      uint32_t sx = crop_ox + (x * crop) / dst_size;
+      gray_x_offsets[x] = (uint16_t)((sx < src_w) ? sx : (src_w - 1));
+    }
+    for (uint32_t y = 0; y < dst_size; y++) {
+      uint32_t sy = crop_oy + (y * crop) / dst_size;
+      gray_y_offsets[y] = (uint16_t)((sy < src_h) ? sy : (src_h - 1));
+    }
+    gray_cached_src_w = src_w;
+    gray_cached_src_h = src_h;
+    gray_cached_crop = crop;
+    gray_cached_ox = crop_ox;
+    gray_cached_oy = crop_oy;
+    gray_cached_dst = dst_size;
+  }
+
+  uint32_t crop_x_max = crop_ox + crop - 1;
+  uint32_t crop_y_max = crop_oy + crop - 1;
+  for (uint32_t y = 0; y < dst_size; y++) {
+    uint16_t sy = gray_y_offsets[y];
+    const uint8_t *r0 = gray_src + (size_t)sy * src_w;
+    const uint8_t *r1 =
+        gray_src + (size_t)((sy + 1 <= crop_y_max) ? (sy + 1) : sy) * src_w;
+    uint8_t *dst = gray_dst + (size_t)y * dst_size;
+    if (smooth_downscale) {
+      for (uint32_t x = 0; x < dst_size; x++) {
+        uint16_t sx = gray_x_offsets[x];
+        uint16_t sx1 = (sx + 1 <= crop_x_max) ? (sx + 1) : sx;
+        dst[x] = (uint8_t)((r0[sx] + r0[sx1] + r1[sx] + r1[sx1] + 2) >> 2);
+      }
+    } else {
+      for (uint32_t x = 0; x < dst_size; x++) {
+        dst[x] = r0[gray_x_offsets[x]];
+      }
+    }
+  }
+}
+
 static bool extract_frame_profile_gray(const qr_frame_data_t *frame_data,
                                        const qr_decode_profile_t *profile,
                                        uint8_t *dst) {
@@ -1261,7 +1347,12 @@ static bool extract_frame_profile_gray(const qr_frame_data_t *frame_data,
     return false;
   uint32_t crop_ox = (frame_data->width - profile->crop_size) / 2;
   uint32_t crop_oy = (frame_data->height - profile->crop_size) / 2;
-  if (frame_data->is_yuv420) {
+  if (frame_data->is_gray8) {
+    gray8_extract_gray_crop(frame_data->frame_data, dst, frame_data->width,
+                            frame_data->height, profile->crop_size, crop_ox,
+                            crop_oy, profile->output_size,
+                            profile->smooth_downscale);
+  } else if (frame_data->is_yuv420) {
     yuv420_extract_gray_crop(frame_data->frame_data, dst, frame_data->width,
                              frame_data->height, profile->crop_size, crop_ox,
                              crop_oy, profile->output_size,
@@ -1657,6 +1748,7 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
   uint32_t crop_oy = ((in_h - preview_crop) / 2) & ~1U;
 
   bool is_yuv420 = (camera_pixel_format == APP_VIDEO_FMT_YUV420);
+  bool is_gray8 = false;
   bool decode_ready = false;
   uint32_t copy_w = in_w;
   uint32_t copy_h = in_h;
@@ -1665,24 +1757,29 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
     size_t full_bytes =
         is_yuv420 ? (((size_t)in_w * in_h * 3) / 2) : ((size_t)in_w * in_h * 2);
     if (camera_buf_len == 0 || full_bytes <= camera_buf_len) {
-      if (is_yuv420 && preview_crop >= 2 &&
-          (preview_crop < in_w || preview_crop < in_h)) {
+      if (is_yuv420) {
+        uint32_t y_crop_w = (preview_crop >= 2) ? preview_crop : (in_w & ~1U);
+        uint32_t y_crop_h = (preview_crop >= 2) ? preview_crop : (in_h & ~1U);
+        uint32_t y_ox = (preview_crop >= 2) ? crop_ox : 0;
+        uint32_t y_oy = (preview_crop >= 2) ? crop_oy : 0;
         size_t src_stride = ((size_t)in_w * 3) / 2;
-        size_t dst_stride = ((size_t)preview_crop * 3) / 2;
-        size_t x_byte_off = (size_t)(crop_ox >> 1) * 3;
-        size_t copy_bytes = (size_t)preview_crop * dst_stride;
-        if (ensure_capture_copy_buffer(copy_bytes)) {
+        size_t x_byte_off = (size_t)(y_ox >> 1) * 3;
+        size_t copy_bytes = (size_t)y_crop_w * y_crop_h;
+        if (copy_bytes > 0 && ensure_capture_copy_buffer(copy_bytes)) {
           __atomic_store_n(&decode_frame_in_flight, true, __ATOMIC_RELEASE);
-          const uint8_t *src =
-              camera_buf + (size_t)crop_oy * src_stride + x_byte_off;
-          uint8_t *dst = capture_copy_buffer;
-          for (uint32_t y = 0; y < preview_crop; y++) {
-            memcpy(dst, src, dst_stride);
-            src += src_stride;
-            dst += dst_stride;
+          for (uint32_t y = 0; y < y_crop_h; y++) {
+            const uint8_t *src =
+                camera_buf + (size_t)(y_oy + y) * src_stride + x_byte_off;
+            uint8_t *dst = capture_copy_buffer + (size_t)y * y_crop_w;
+            for (uint32_t x = 0; x < y_crop_w; x += 2) {
+              dst[x] = src[1];
+              dst[x + 1] = src[2];
+              src += 3;
+            }
           }
-          copy_w = preview_crop;
-          copy_h = preview_crop;
+          copy_w = y_crop_w;
+          copy_h = y_crop_h;
+          is_gray8 = true;
           decode_ready = true;
         }
       } else if (ensure_capture_copy_buffer(full_bytes)) {
@@ -1757,7 +1854,8 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
     qr_frame_data_t frame_data = {.frame_data = capture_copy_buffer,
                                   .width = copy_w,
                                   .height = copy_h,
-                                  .is_yuv420 = is_yuv420,
+                                  .is_yuv420 = is_yuv420 && !is_gray8,
+                                  .is_gray8 = is_gray8,
                                   .uses_decode_slot = true};
     if (xQueueSend(qr_frame_queue, &frame_data, 0) != pdTRUE) {
       __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
@@ -1842,7 +1940,7 @@ static void camera_init(void) {
   if (app_video_get_resolution(&cam_w, &cam_h) == ESP_OK && cam_w > 0 &&
       cam_h > 0) {
     size_t copy_bytes = (camera_pixel_format == APP_VIDEO_FMT_YUV420)
-                            ? (((size_t)cam_w * cam_h * 3) / 2)
+                            ? ((size_t)cam_w * cam_h)
                             : ((size_t)cam_w * cam_h * 2);
     (void)ensure_capture_copy_buffer(copy_bytes);
   }

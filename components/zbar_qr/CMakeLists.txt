@@ -35,6 +35,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
+    -O3
     -Wno-format
     -Wno-implicit-fallthrough
     -Wno-parentheses
