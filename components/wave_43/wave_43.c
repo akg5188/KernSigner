@@ -445,7 +445,7 @@ static lv_display_t *bsp_display_lcd_init(void) {
               .ver_res = BSP_LCD_V_RES,
               .buffer_height = 50,
               .use_psram = false,
-              .enable_ppa_accel = false,
+              .enable_ppa_accel = true,
               .require_double_buffer = false,
           },
       .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,

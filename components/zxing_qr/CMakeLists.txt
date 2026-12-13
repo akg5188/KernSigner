@@ -46,7 +46,7 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ZXING_INTERNAL)
 target_compile_options(${COMPONENT_LIB} PRIVATE
     -std=gnu++20
-    -O2
+    -O3
     -fno-exceptions
     -fno-rtti
     -ffunction-sections
