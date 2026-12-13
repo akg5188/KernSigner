@@ -15,7 +15,6 @@ extern "C" int zxing_qr_decode(const uint8_t *gray, int width, int height,
   ZXing::ImageView iv(gray, width, height, ZXing::ImageFormat::Lum, width, 1);
   ZXing::ReaderOptions opts;
   opts.setFormats(ZXing::BarcodeFormat::QRCode);
-  opts.setBinarizer(ZXing::Binarizer::LocalAverage);
   opts.setTryHarder(try_harder);
   opts.setTryRotate(false);
   opts.setTryInvert(try_invert);
@@ -23,7 +22,15 @@ extern "C" int zxing_qr_decode(const uint8_t *gray, int width, int height,
   opts.setTryDenoise(try_denoise);
   opts.setMaxNumberOfSymbols(1);
 
-  auto res = ZXing::ReadBarcodes(iv, opts);
+  ZXing::Barcodes res;
+  if (!try_harder && !try_denoise) {
+    opts.setBinarizer(ZXing::Binarizer::GlobalHistogram);
+    res = ZXing::ReadBarcodes(iv, opts);
+  }
+  if (res.empty() || !res[0].isValid()) {
+    opts.setBinarizer(ZXing::Binarizer::LocalAverage);
+    res = ZXing::ReadBarcodes(iv, opts);
+  }
   if (res.empty() || !res[0].isValid())
     return 0;
 

@@ -164,5 +164,7 @@ if(DEFINED FONT_POLICY_WIDTH AND DEFINED FONT_POLICY_HEIGHT)
     endif()
 endif()
 
+set_source_files_properties("qr/scanner.c" PROPERTIES COMPILE_OPTIONS "-O3")
+
 # Uncomment to enable Developer Tools menu (snapshot capture, decode testing)
 # target_compile_definitions(${COMPONENT_LIB} PRIVATE DEV_TOOLS_ENABLED)

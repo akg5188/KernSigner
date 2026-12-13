@@ -148,6 +148,8 @@ static uint8_t *capture_copy_buffer = NULL;
 static size_t capture_copy_buffer_size = 0;
 static uint8_t *decode_buffer = NULL;
 static size_t decode_buffer_size = 0;
+static uint8_t *rescue_decode_buffer = NULL;
+static size_t rescue_decode_buffer_size = 0;
 static volatile bool decode_frame_in_flight = false;
 static uint8_t *qr_preprocess_buffer = NULL;
 static size_t qr_preprocess_buffer_size = 0;
@@ -670,18 +672,31 @@ static bool ensure_capture_copy_buffer(size_t required) {
 }
 
 static bool allocate_decode_buffer(void) {
-  decode_buffer_size = CAMERA_DECODE_MAX_SIZE * CAMERA_DECODE_MAX_SIZE;
+  decode_buffer_size = CAMERA_DECODE_SIZE * CAMERA_DECODE_SIZE;
   decode_buffer_size =
       (decode_buffer_size + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
       ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
 
   decode_buffer = allocate_internal_buffer_with_fallback(decode_buffer_size);
   if (!decode_buffer) {
-    ESP_LOGE(TAG, "Failed to allocate high-resolution decode buffer");
+    ESP_LOGE(TAG, "Failed to allocate decode buffer");
     decode_buffer_size = 0;
     return false;
   }
   return true;
+}
+
+static uint8_t *ensure_rescue_decode_buffer(size_t required) {
+  if (required == 0)
+    return NULL;
+  size_t aligned = (required + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
+                   ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
+  if (rescue_decode_buffer && rescue_decode_buffer_size >= aligned)
+    return rescue_decode_buffer;
+  SAFE_FREE_STATIC(rescue_decode_buffer);
+  rescue_decode_buffer = allocate_buffer_with_fallback(aligned);
+  rescue_decode_buffer_size = rescue_decode_buffer ? aligned : 0;
+  return rescue_decode_buffer;
 }
 
 static bool allocate_qr_preprocess_buffer(uint32_t width, uint32_t height) {
@@ -729,6 +744,8 @@ static void free_decode_buffer(void) {
   __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
   SAFE_FREE_STATIC(decode_buffer);
   decode_buffer_size = 0;
+  SAFE_FREE_STATIC(rescue_decode_buffer);
+  rescue_decode_buffer_size = 0;
 }
 
 static void free_qr_preprocess_buffer(void) {
@@ -1280,15 +1297,31 @@ static void gray8_extract_gray_crop(const uint8_t *gray_src, uint8_t *gray_dst,
   }
 
   if (smooth_downscale && crop == dst_size * 2) {
+    bool word_aligned =
+        ((dst_size & 3U) == 0) && (((uintptr_t)gray_dst & 3U) == 0);
     for (uint32_t y = 0; y < dst_size; y++) {
       const uint8_t *r0 =
           gray_src + (size_t)(crop_oy + y * 2) * src_w + crop_ox;
       const uint8_t *r1 = r0 + src_w;
       uint8_t *dst = gray_dst + (size_t)y * dst_size;
-      for (uint32_t x = 0; x < dst_size; x++) {
-        dst[x] = (uint8_t)((r0[0] + r0[1] + r1[0] + r1[1] + 2) >> 2);
-        r0 += 2;
-        r1 += 2;
+      if (word_aligned) {
+        uint32_t *dst32 = (uint32_t *)dst;
+        uint32_t words = dst_size >> 2;
+        for (uint32_t w = 0; w < words; w++) {
+          uint32_t p0 = (uint32_t)((r0[0] + r0[1] + r1[0] + r1[1] + 2) >> 2);
+          uint32_t p1 = (uint32_t)((r0[2] + r0[3] + r1[2] + r1[3] + 2) >> 2);
+          uint32_t p2 = (uint32_t)((r0[4] + r0[5] + r1[4] + r1[5] + 2) >> 2);
+          uint32_t p3 = (uint32_t)((r0[6] + r0[7] + r1[6] + r1[7] + 2) >> 2);
+          dst32[w] = p0 | (p1 << 8) | (p2 << 16) | (p3 << 24);
+          r0 += 8;
+          r1 += 8;
+        }
+      } else {
+        for (uint32_t x = 0; x < dst_size; x++) {
+          dst[x] = (uint8_t)((r0[0] + r0[1] + r1[0] + r1[1] + 2) >> 2);
+          r0 += 2;
+          r1 += 2;
+        }
       }
     }
     return;
@@ -1420,7 +1453,18 @@ static void qr_decode_task(void *pvParameters) {
 #ifdef QR_PERF_DEBUG
     gray_start = esp_timer_get_time();
 #endif
-    extract_frame_profile_gray(&frame_data, &profile, decode_buffer);
+    uint8_t *active_decode_buf = decode_buffer;
+    if (profile.output_size > CAMERA_DECODE_SIZE) {
+      size_t needed = (size_t)profile.output_size * profile.output_size;
+      uint8_t *rescue_buf = ensure_rescue_decode_buffer(needed);
+      if (rescue_buf) {
+        active_decode_buf = rescue_buf;
+      } else {
+        profile = build_decode_profile(QR_SCALE_WIDE_BOX480, frame_data.width,
+                                       frame_data.height, profile.rescue_profile);
+      }
+    }
+    extract_frame_profile_gray(&frame_data, &profile, active_decode_buf);
 #ifdef QR_PERF_DEBUG
     gray_end = esp_timer_get_time();
     quirc_start = gray_end;
@@ -1429,7 +1473,7 @@ static void qr_decode_task(void *pvParameters) {
     qr_decode_engine_t winning_engine = QR_ENGINE_NONE;
     qr_scale_mode_t winning_scale = profile.scale_mode;
     got_payload = try_decode_grayscale_frame(
-        decode_buffer, profile.output_size, profile.output_size, frame_seq,
+        active_decode_buf, profile.output_size, profile.output_size, frame_seq,
         profile.rescue_profile, &winning_engine);
 
     // Periodic single-pass rescue when no payload has been seen yet.
@@ -1767,14 +1811,25 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
         size_t copy_bytes = (size_t)y_crop_w * y_crop_h;
         if (copy_bytes > 0 && ensure_capture_copy_buffer(copy_bytes)) {
           __atomic_store_n(&decode_frame_in_flight, true, __ATOMIC_RELEASE);
+          bool y_word_aligned = ((y_crop_w & 3U) == 0);
           for (uint32_t y = 0; y < y_crop_h; y++) {
             const uint8_t *src =
                 camera_buf + (size_t)(y_oy + y) * src_stride + x_byte_off;
             uint8_t *dst = capture_copy_buffer + (size_t)y * y_crop_w;
-            for (uint32_t x = 0; x < y_crop_w; x += 2) {
-              dst[x] = src[1];
-              dst[x + 1] = src[2];
-              src += 3;
+            if (y_word_aligned && (((uintptr_t)dst & 3U) == 0)) {
+              uint32_t *dst32 = (uint32_t *)dst;
+              uint32_t words = y_crop_w >> 2;
+              for (uint32_t w = 0; w < words; w++) {
+                dst32[w] = (uint32_t)src[1] | ((uint32_t)src[2] << 8) |
+                           ((uint32_t)src[4] << 16) | ((uint32_t)src[5] << 24);
+                src += 6;
+              }
+            } else {
+              for (uint32_t x = 0; x < y_crop_w; x += 2) {
+                dst[x] = src[1];
+                dst[x + 1] = src[2];
+                src += 3;
+              }
             }
           }
           copy_w = y_crop_w;
