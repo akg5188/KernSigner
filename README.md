@@ -36,7 +36,7 @@ This repository was largely assembled with AI assistance. It is still unfinished
 
 The current tree is a **test-funds validation build**, not an audited production wallet. It contains real wallet paths and Satochip/Web3 work, but production use with mainnet funds requires the security gates and real-device acceptance checks in `docs/` to pass.
 
-**最新 Wave43 测试固件（2026-12-12，提交 `d78def7`）：**请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases) 下载最新版镜像与 `SHA256SUMS.txt`（包含 `zxing_qr` 三引擎扫码、OV5647 binning/ISP 优化及无 PMIC 关机保护）；上一版仓库内已验证快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经生产安全审计，请勿用于真实资产。
+**最新 Wave43 测试固件（`v0.0.7`，2026-12-14）：**如需下载预编译测试版镜像与 `SHA256SUMS.txt`，请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases)；若需固定复现上一轮 `2026-12-12` 基线（commit `d78def7`），可使用 `scripts/rebuild_current_wave43.ps1` / `.sh`。仓库内早期快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经商业生产锁机与安全审计，请勿用于真实主网资产。
 
 ## 当前实测状态 / 首页必看
 
@@ -259,7 +259,7 @@ See [Wave43 固件刷机教程](docs/WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md) an
 - 手机钱包的小尺寸高密度签名码如果难扫，先截图或投屏到电脑屏幕放大，再让 ESP32-P4 摄像头直接扫描。
 - 仍然不稳定时，先收集清晰照片或短视频，在电脑端用 ZBar/UR parser 跑通，再改固件。
 - 日常扫码和摄像头排障，包括树莓派摄像头复刻，看 [docs/QR_CAMERA_TROUBLESHOOTING.zh-CN.md](docs/QR_CAMERA_TROUBLESHOOTING.zh-CN.md)。
-- OKX 圆点动态码事故细节归档在 [docs/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](docs/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
+- OKX 圆点动态码事故细节归档在 [docs/archive/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](docs/archive/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
 
 ## Prerequisites
 
@@ -405,7 +405,7 @@ esptool --chip esp32p4 --baud 460800 write-flash \
 ## Documentation
 
 - [Documentation index](docs/README.md)
-- [Prebuilt firmware flashing guide](firmware/wave_43_20261003/README.zh-CN.md)
+- [Archive & historical reviews](docs/archive/README.md)
 - [Copy-and-follow complete user manual](docs/小白照抄完整使用手册.zh-CN.md)
 - [Screen menu and feature index](docs/功能菜单逐项索引.zh-CN.md)
 - [Copy-and-follow troubleshooting manual](docs/故障排查照抄手册.zh-CN.md)
@@ -418,8 +418,6 @@ esptool --chip esp32p4 --baud 460800 write-flash \
 - [General troubleshooting](docs/TROUBLESHOOTING_GENERAL.zh-CN.md)
 - [Third-party notices](docs/THIRD_PARTY.md)
 - [Hardware overview and OTG notes](docs/HARDWARE_OVERVIEW_AND_OTG.md)
-- [First delivery note](docs/README_FIRST_DELIVERY.md)
-- [Delivery status and acceptance checklist](docs/DELIVERY_STATUS.md)
 - [Commercial release gate](docs/COMMERCIAL_RELEASE_GATE.md)
 - [Secure boot notes](docs/secure-boot.md)
 - [Security plan](docs/security-plan.md)

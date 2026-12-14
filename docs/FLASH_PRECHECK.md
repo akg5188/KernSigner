@@ -20,7 +20,7 @@
 - NVS：确认本次是否保留 NVS。没有明确要求，不做全擦。
 - 安全等级：测试资金验收版可以不通过 `prodcheck`，商业生产版必须通过。
 - 日志：刷完必须抓 `boot.log`。
-- 真机：刷完必须按 `REAL_DEVICE_ACCEPTANCE_CHECKLIST.md` 验收。
+- 真机：刷完必须按 [archive/REAL_DEVICE_ACCEPTANCE_CHECKLIST.md](archive/REAL_DEVICE_ACCEPTANCE_CHECKLIST.md) 验收。
 
 ## 禁止操作
 

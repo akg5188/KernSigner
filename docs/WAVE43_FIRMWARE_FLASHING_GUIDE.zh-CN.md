@@ -1,12 +1,13 @@
 # Wave43 固件刷机教程
 
-日期：2026-12-12
+日期：2026-12-14 · 版本：`0.0.7`
 
 适用设备：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3（`wave_43`）
 
-> **固件获取入口**：请优先前往 GitHub Releases 页面下载最新版测试固件（2026-12-12，基于提交 `d78def7`）；上一版已验证的仓库内快照位于 [`firmware/wave_43_20261003/`](../firmware/wave_43_20261003/README.zh-CN.md)；旧目录 `firmware/wave_43/` 为历史归档镜像，不对应当前源码。
+> **固件获取入口**：请前往 GitHub Releases 页面下载测试固件，或使用 `idf.py` 从当前源码构建；上一版已验证的仓库内快照位于 [`firmware/wave_43_20261003/`](../firmware/wave_43_20261003/README.zh-CN.md)；旧目录 `firmware/wave_43/` 为历史归档镜像，不对应当前源码。
 
-这份文档只讲“怎么把 GitHub Release 下载的固件刷进开发板”。日常升级通常只需要刷一个文件：`kernsigner.bin`。
+这份文档只讲“怎么把固件刷进开发板”。日常升级通常只需要刷一个文件：`kernsigner.bin`。
+> **Windows USB 串口提示**：在 Windows 下一次写入约 4.2 MB 的完整 `kernsigner.bin` 如果遇到超时，建议使用 `esptool` 配合 `--baud 921600` 分 64KB 对齐段写入（`0x20000`、`0x220000`、`0x320000`），写入前先核对 SHA256。
 
 ## 先看结论
 

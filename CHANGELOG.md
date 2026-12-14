@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-14
+
+### Changed
+- Promoted firmware version from `0.0.7-rc1` to `0.0.7` (unlocked development/field-test release without irreversible eFuse/flash-lock provisioning).
+- Restricted `kef_encrypt()` in `main/core/kef.c` to AEAD AES-256-GCM (`KEF_V20_GCM_E4` / `KEF_V21_GCM_Z_E4`), added `CONFIG_KSIG_KEF_ALLOW_LEGACY_DECRYPT` (default `n`), enforced `dec_len <= KEF_MAX_ENVELOPE_LEN`, and fixed `PAD_PKCS7` verification order with constant-time padding checks before unpadding.
+- Rejected 2FA-enabled Satochip cards (`session.status.needs_2fa`) with `ESP_ERR_NOT_SUPPORTED` in `smartcard_satochip_sign_evm_digest()` and `smartcard_satochip_sign_digest_batch()`.
+- Enhanced Web3/EVM transaction validation in `main/pages/scan/scan.c` to display Nonce, Gas limit, Gas price / Max fee / Priority fee, calldata method summary, unlimited `ERC20 approve` (`>= 2^128`) warnings, and block/hide signing when `!tx.valid`.
+- Removed unused `EMBED_TXTFILES` certificate blobs (including `test-ca.cert` and `test-subca-satochip.cert`) from `main/CMakeLists.txt` and gated test-CA diagnostic recognition behind `CONFIG_KSIG_SATOCHIP_ALLOW_TEST_CA_DIAGNOSTIC` (disabled by default).
+- Enabled software-only release hardening in `sdkconfig.defaults` (`CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y`, `CONFIG_ESP_TASK_WDT_PANIC=y`, `CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y`, `CONFIG_LOG_DEFAULT_LEVEL_WARN=y`) while keeping USB/UART flashing unlocked.
+
+### Fixed
+- Improved `psbt_sign_with_satochip()` and `smartcard_satochip_sign_digest_batch()` to pre-check expected compressed pubkeys before issuing card signing APDUs, invalidate cached key slots on card error, and preserve session/PIN-level errors instead of overwriting them per input.
+- Hardened `smartcard_pn5180.c` with RF field reset on every probe entry (preventing Layer-4 card lockouts across back-to-back NFC sessions), accurate ISO-DEP chained response block-number tracking, `DMA_ATTR` zeroed SPI transfer buffers, `BUSY` rising-edge timing guard, WDT-friendly busy waits, frame-mode state resets, and a 30 ms ISO14443A polling timeout.
+- Guarded `back_button_cb()` in `main/pages/scan/scan.c` while a BTC smartcard signing task is running.
+
 ## [0.0.7-rc1-20261212] - 2026-12-12
 
 ### Added

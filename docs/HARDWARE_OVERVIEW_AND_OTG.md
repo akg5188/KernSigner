@@ -160,7 +160,7 @@ ESP32-C6 wireless companion held disabled on GPIO54
 - [智能卡真机验收清单](SMARTCARD_REAL_DEVICE_ACCEPTANCE.md)
 - [智能卡供电和 OTG 排障](TROUBLESHOOTING_SMARTCARD_POWER_OTG.md)
 - [智能卡读卡器转接线测试流程](SMARTCARD_ADAPTER_TEST_WORKFLOW.md)
-- [整机真机验收清单](REAL_DEVICE_ACCEPTANCE_CHECKLIST.md)
+- [整机真机验收清单](archive/REAL_DEVICE_ACCEPTANCE_CHECKLIST.md)
 - [第三方与归属](THIRD_PARTY.md)
 
 ## 额外说明

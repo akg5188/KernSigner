@@ -79,7 +79,7 @@
 | OKX 动态码有进度但不跳签名 | 查 UR 分片是否收齐、`eth-sign-request` CBOR 是否解析成功 |
 | 刷完二维码好了但字体乱码 | 查字体是否为压缩位图，重新烘焙并确认 `.bitmap_format = 0` |
 
-扫码、小尺寸高密度码和 OKX 圆点动态二维码专项排障看 [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md)。OKX 事故细节再看 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
+扫码、小尺寸高密度码和 OKX 圆点动态二维码专项排障看 [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md)。OKX 事故细节再看 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](archive/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
 
 ## 助记词生成和 BIP39 网站不一致
 

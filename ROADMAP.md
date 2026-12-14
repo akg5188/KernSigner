@@ -1,38 +1,18 @@
 # Roadmap
 
-KernSigner is currently a test-funds validation build for the Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3 (`wave_43`). This roadmap tracks the current project direction, not the old upstream Kern checklist.
+KernSigner is currently a test-funds validation build (`0.0.7`) for the Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3 (`wave_43`).
 
-## Current Validation Scope
+## Completed in 0.0.7 (Software Hardening, Unlocked Hardware)
 
-- `wave_43` firmware builds and boots with display, touch, camera, QR, and LVGL UI paths.
-- Bitcoin wallet flows are present for test seeds: load/create mnemonic, view addresses and public keys, backup, PSBT/message-signing entry points, and watch-only wallet export.
-- Web3 connection/signing test paths are present for OKX, Bitget, MetaMask, imToken, Rabby, TokenPocket, and Keystone-compatible QR flows.
-- Satochip test paths include powered-OTG reader detection, status, Web3 connection/signing tests, path address display, and BTC watch-only public keys.
-- SeedKeeper test-card maintenance includes setup/change PIN, write/view/import entries, descriptor/password storage tests, and reset workflow.
-- Public screenshot batch and Chinese user documentation are included under `docs/`.
+- **KEF hardening**: `kef_encrypt()` restricted to AEAD AES-256-GCM; legacy non-AEAD decrypt disabled by default (`CONFIG_KSIG_KEF_ALLOW_LEGACY_DECRYPT=n`); constant-time PKCS7 padding verification before unpadding; envelope length bound enforced.
+- **Satochip 2FA rejection**: `smartcard_satochip_sign_evm_digest()` and `smartcard_satochip_sign_digest_batch()` reject `needs_2fa` cards with `ESP_ERR_NOT_SUPPORTED`.
+- **Web3/EVM tx validation**: `main/pages/scan/scan.c` renders Nonce, Gas limit, Gas price / Max fee / Priority fee, calldata method summary, unlimited `ERC20 approve` warnings, and blocks signing when `!tx.valid`.
+- **PN5180 & Satochip batch fixes**: RF field reset on probe entry, accurate ISO-DEP chaining, pubkey pre-checks, session/PIN error preservation, and silent panic reboot (`CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y`).
+- **Documentation cleanup**: Archived historical reviews/handovers under `docs/archive/` and consolidated `docs/README.md` around active guides.
 
-## Production Gates
+## Production Gates (Deferred Until Hardware Lock)
 
-These must pass before any production or real-funds claim:
-
-- Secure Boot, Flash Encryption, NVS encryption, debug-port closure, and release provenance.
-- Full real-device acceptance on the supported `wave_43` board.
-- Independent review of seed handling, PIN handling, memory clearing, backups, transaction review, and refusal paths.
-- Smart-card protocol review for Secure Channel, authentikey binding, response integrity, error paths, and log redaction.
-- Web3 transaction display for readable recipient, amount, chain ID, nonce, gas/fee fields, and contract-method summary.
-
-## Not Production-Ready Yet
-
-- TypedData/EIP-712 signing as a production capability.
-- Satochip BTC PSBT/card message signing as a production capability.
-- 2FA card flows and card authenticity checks.
-- Commercial SeedKeeper/write-card/PIN-management/reset workflows.
-- Complex multisig, Miniscript, unusual PSBT scripts, and broad wallet-format regression.
-
-## Next Work
-
-- Complete real-device regression for the `2026-12-12` `zxing_qr` / OV5647 binning scanner pipeline and PMIC-less inactivity guard on `wave_43`.
-- Implement security-audit memory-zeroing fixes in `dice_rolls.c` and `shared/mnemonic_editor.c`, and keep `scripts/test.sh` passing.
-- Add stable Web3 fixtures and decoder tooling under the repository (`tools/qr_bench`) instead of relying on temporary local paths.
-- Expand real-device test vectors for PN5180 NFC, powered OTG, smart-card failure modes, QR density, and repeated camera entry/exit.
-- Run production security hardening (Secure Boot V2, Flash Encryption, NVS Encryption, debug-port closure) only after the test-funds feature surface is stable.
+- Overlay `sdkconfig.defaults.high_value` (Secure Boot v2, Flash Encryption, NVS Encryption, `CONFIG_KSIG_PRODUCTION_REQUIRE_PIN_HMAC`, `CONFIG_ESP_CONSOLE_NONE`, `CONFIG_ESP_CONSOLE_SECONDARY_NONE`).
+- Pass `tools/signer_production_check.sh` and `tools/signer_delivery.sh prodship` from a clean Git tree.
+- Re-run host unit tests (`scripts/test.sh`) in a `gcc`-equipped environment (Linux/WSL/MSYS2) and complete full real-device security regression on `wave_43`.
+- Keep TypedData/EIP-712, 2FA card flows, and SeedKeeper maintenance out of production custody claims until independently audited.

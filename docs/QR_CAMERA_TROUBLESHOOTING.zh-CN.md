@@ -4,7 +4,7 @@
 
 这份文档是扫码问题的主入口。当前固件已集成 `zxing_qr`、`zbar_qr` 与 `k_quirc` 三引擎解码，并将 OV5647 默认采集调整为 `1280x960` binning（45fps）/ `RAW8 800x800`（50fps）及启用 ISP pipeline controller。以后遇到小尺寸高密度二维码、OKX 圆点动态码、TokenPocket/Bitget/MetaMask 等钱包动态码，或者要把这套能力复刻到其他摄像头，都先按这里查。
 
-OKX 事故复盘见 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。复盘里有完整证据和历史过程，日常排障先看本文。
+OKX 事故复盘见 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](archive/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。复盘里有完整证据和历史过程，日常排障先看本文。
 
 ## 核心结论
 

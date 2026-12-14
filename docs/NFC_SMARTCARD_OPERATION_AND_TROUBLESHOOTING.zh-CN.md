@@ -172,7 +172,7 @@ SeedKeeper 是保存秘密的卡，不要把它和 Satochip 签名钱包卡混�
 
 ## PN532 旧方案说明
 
-旧文档 [NFC_SMARTCARD_TEST.zh-CN.md](NFC_SMARTCARD_TEST.zh-CN.md) 记录的是 PN532 红板 I2C 方案。那条路线以前用于验证 NFC APDU，但现在不参与当前主固件运行路径。
+旧文档 [NFC_SMARTCARD_TEST.zh-CN.md](archive/NFC_SMARTCARD_TEST.zh-CN.md) 记录的是 PN532 红板 I2C 方案。那条路线以前用于验证 NFC APDU，但现在不参与当前主固件运行路径。
 
 当前不要再同时按 PN532 和 PN5180 两套线接。特别是 `GPIO31` 现在给 PN5180 的 `BUSY` 用，不能再拿去当 PN532 的 `SCL`。当前传输层不会 probe PN532，也不会在 PN5180 失败后 fallback 到 PN532。
 

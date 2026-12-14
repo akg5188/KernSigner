@@ -4,7 +4,7 @@
 
 这份文档专门记录 KernSigner 在 OKX、Bitget、MetaMask、imToken、Rabby、TokenPocket 等钱包上踩过的二维码坑。以后改 Web3 连接码或签名回传码前，必须先看这里，避免把已经真机跑通的格式改坏。
 
-扫码和摄像头排障先看 [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md)。OKX 圆点动态二维码、ZBar fallback、UR 拼包和字体乱码的事故细节见 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
+扫码和摄像头排障先看 [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md)。OKX 圆点动态二维码、ZBar fallback、UR 拼包和字体乱码的事故细节见 [OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md](archive/OKX_QR_SCAN_INCIDENT_20260523.zh-CN.md)。
 
 ## 一句话结论
 
