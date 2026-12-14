@@ -134,11 +134,6 @@ endif()
 idf_component_register(
     SRCS ${SOURCES}
     INCLUDE_DIRS .
-    EMBED_TXTFILES
-        "smartcard/cert/ca.cert"
-        "smartcard/cert/subca-satochip.cert"
-        "smartcard/cert/test-ca.cert"
-        "smartcard/cert/test-subca-satochip.cert"
     PRIV_REQUIRES lvgl ${TOUCH_DRIVER} ${BOARD_COMPONENT}
                   nvs_flash sd_card spiffs esp_partition video k_quirc zbar_qr zxing_qr
                   esp_driver_ppa esp_app_format efuse esp_security esp_timer

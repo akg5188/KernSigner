@@ -35,6 +35,7 @@ simulator/build*/
 simulator/sim_data/
 
 # Tests
+*.exe
 tools/*/build/
 components/bbqr/test/test_bbqr
 components/bbqr/test/test_base32

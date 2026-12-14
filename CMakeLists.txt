@@ -16,7 +16,7 @@ add_compile_options(-Wno-attributes)
 add_compile_options(-Wno-unused-function)
 add_compile_options(-msmall-data-limit=0)
 
-set(PROJECT_VER "0.0.7-rc1")
+set(PROJECT_VER "0.0.7")
 project(kernsigner)
 
 idf_build_get_property(KSIG_BUILD_COMPONENTS BUILD_COMPONENTS)

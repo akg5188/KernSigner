@@ -56,6 +56,7 @@ void smartcard_pn5180_format_report(char *out, size_t out_len) {
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -236,6 +237,13 @@ typedef struct {
   uint8_t block_number;
 } iso14443_4_session_t;
 
+typedef enum {
+  PN5180_FRAME_MODE_UNKNOWN = 0,
+  PN5180_FRAME_MODE_SHORT,
+  PN5180_FRAME_MODE_NO_CRC,
+  PN5180_FRAME_MODE_CRC,
+} pn5180_frame_mode_t;
+
 static SemaphoreHandle_t s_lock;
 static spi_device_handle_t s_pn5180;
 static bool s_spi_bus_ready;
@@ -243,14 +251,19 @@ static bool s_own_spi_bus;
 static bool s_started;
 static bool s_target_active;
 static bool s_next_poll_uses_wupa;
+static pn5180_frame_mode_t s_frame_mode;
 static iso14443_4_session_t s_session;
 static smartcard_pn5180_report_t *s_report;
+static DMA_ATTR uint8_t s_dma_tx[PN5180_FRAME_MAX_LEN + 16];
+static DMA_ATTR uint8_t s_dma_rx[PN5180_FRAME_MAX_LEN + 16];
 
 static uint32_t default_timeout(uint32_t timeout_ms) {
   return timeout_ms ? timeout_ms : PN5180_DEFAULT_TIMEOUT_MS;
 }
 
 static void report_detail(const char *fmt, ...) {
+  if (!s_report)
+    return;
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(s_report->detail, sizeof(s_report->detail), fmt, ap);
@@ -331,6 +344,7 @@ static void drop_device_locked(void) {
   s_spi_bus_ready = false;
   s_own_spi_bus = false;
   s_started = false;
+  s_frame_mode = PN5180_FRAME_MODE_UNKNOWN;
   s_report->initialized = false;
   s_report->pn5180_present = false;
   s_report->field_on = false;
@@ -340,10 +354,17 @@ static void drop_device_locked(void) {
 static esp_err_t wait_busy_level(int level, uint32_t timeout_us) {
   const int64_t start_us = esp_timer_get_time();
 
-  while ((esp_timer_get_time() - start_us) <= timeout_us) {
+  while (true) {
     if (gpio_get_level(CONFIG_KSIG_PN5180_PIN_BUSY) == level)
       return ESP_OK;
-    esp_rom_delay_us(10);
+    int64_t elapsed_us = esp_timer_get_time() - start_us;
+    if (elapsed_us > (int64_t)timeout_us)
+      break;
+    if (elapsed_us < 2000) {
+      esp_rom_delay_us(10);
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    }
   }
 
   return ESP_ERR_TIMEOUT;
@@ -378,6 +399,8 @@ static esp_err_t gpio_init_locked(void) {
 }
 
 static esp_err_t reset_locked(void) {
+  s_frame_mode = PN5180_FRAME_MODE_UNKNOWN;
+  s_report->field_on = false;
   ESP_RETURN_ON_ERROR(gpio_set_level(CONFIG_KSIG_PN5180_PIN_RST, 0), TAG,
                       "PN5180 reset low");
   vTaskDelay(pdMS_TO_TICKS(20));
@@ -430,36 +453,46 @@ static esp_err_t spi_write_locked(const uint8_t *tx, size_t len) {
   if (!tx || len == 0 || len > PN5180_FRAME_MAX_LEN + 2)
     return ESP_ERR_INVALID_ARG;
 
+  memcpy(s_dma_tx, tx, len);
   ESP_RETURN_ON_ERROR(wait_busy_low(500), TAG, "BUSY before write");
   spi_transaction_t trans = {
       .length = len * 8,
-      .tx_buffer = tx,
+      .tx_buffer = s_dma_tx,
   };
-  ESP_RETURN_ON_ERROR(spi_device_transmit(s_pn5180, &trans), TAG,
-                      "SPI write");
+  esp_err_t err = spi_device_transmit(s_pn5180, &trans);
+  memset(s_dma_tx, 0, len);
+  ESP_RETURN_ON_ERROR(err, TAG, "SPI write");
+  esp_rom_delay_us(15);
   return wait_busy_low(500);
 }
 
 static esp_err_t spi_write_no_response_locked(const uint8_t *tx, size_t len) {
-  esp_err_t err = spi_write_locked(tx, len);
-  if (err == ESP_OK)
-    vTaskDelay(pdMS_TO_TICKS(2));
-  return err;
+  return spi_write_locked(tx, len);
 }
 
 static esp_err_t spi_read_locked(uint8_t *rx, size_t len) {
   if (!rx || len == 0 || len > PN5180_FRAME_MAX_LEN)
     return ESP_ERR_INVALID_ARG;
 
-  uint8_t dummy[PN5180_FRAME_MAX_LEN] = {0};
+  memset(s_dma_tx, 0, len);
+  memset(s_dma_rx, 0, len);
   ESP_RETURN_ON_ERROR(wait_busy_low(500), TAG, "BUSY before read");
   spi_transaction_t trans = {
       .length = len * 8,
-      .tx_buffer = dummy,
-      .rx_buffer = rx,
+      .tx_buffer = s_dma_tx,
+      .rx_buffer = s_dma_rx,
   };
-  ESP_RETURN_ON_ERROR(spi_device_transmit(s_pn5180, &trans), TAG, "SPI read");
-  return wait_busy_low(500);
+  esp_err_t err = spi_device_transmit(s_pn5180, &trans);
+  if (err != ESP_OK) {
+    memset(s_dma_rx, 0, len);
+    ESP_RETURN_ON_ERROR(err, TAG, "SPI read");
+  }
+  esp_rom_delay_us(15);
+  err = wait_busy_low(500);
+  if (err == ESP_OK)
+    memcpy(rx, s_dma_rx, len);
+  memset(s_dma_rx, 0, len);
+  return err;
 }
 
 static esp_err_t read_eeprom_locked(uint8_t addr, uint8_t len, uint8_t *out) {
@@ -553,7 +586,7 @@ static esp_err_t wait_rf_field_on_locked(void) {
   uint32_t irq_status = 0;
 
   for (int i = 0; i < 10; i++) {
-    vTaskDelay(pdMS_TO_TICKS(i == 0 ? 20 : 100));
+    vTaskDelay(pdMS_TO_TICKS(i == 0 ? 5 : 20));
     ESP_RETURN_ON_ERROR(read_register_locked(PN5180_REG_RF_STATUS, &rf_status),
                         TAG, "Read RF_STATUS");
     ESP_RETURN_ON_ERROR(
@@ -578,10 +611,12 @@ static esp_err_t wait_rf_field_on_locked(void) {
 }
 
 static esp_err_t restart_rf_field_locked(void) {
+  s_frame_mode = PN5180_FRAME_MODE_UNKNOWN;
   ESP_RETURN_ON_ERROR(set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE),
                       TAG, "Idle before RF restart");
   ESP_RETURN_ON_ERROR(rf_off_locked(), TAG, "RF_OFF restart");
-  vTaskDelay(pdMS_TO_TICKS(20));
+  s_report->field_on = false;
+  vTaskDelay(pdMS_TO_TICKS(5));
   ESP_RETURN_ON_ERROR(clear_irqs_locked(), TAG,
                       "Clear IRQs before RF restart");
   ESP_RETURN_ON_ERROR(rf_on_locked(), TAG, "RF_ON restart");
@@ -634,25 +669,40 @@ static esp_err_t set_crc_locked(bool enabled) {
 }
 
 static esp_err_t config_typea_short_frame_locked(void) {
+  if (s_frame_mode == PN5180_FRAME_MODE_SHORT)
+    return ESP_OK;
   ESP_RETURN_ON_ERROR(set_crc_locked(false), TAG, "Disable CRC short frame");
   ESP_RETURN_ON_ERROR(set_tx_parity_locked(false), TAG,
                       "Disable parity short frame");
-  return write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
-                                       PN5180_TX_DATA_ENABLE);
+  ESP_RETURN_ON_ERROR(write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
+                                                    PN5180_TX_DATA_ENABLE),
+                      TAG, "Enable TX data short frame");
+  s_frame_mode = PN5180_FRAME_MODE_SHORT;
+  return ESP_OK;
 }
 
 static esp_err_t config_typea_no_crc_frame_locked(void) {
+  if (s_frame_mode == PN5180_FRAME_MODE_NO_CRC)
+    return ESP_OK;
   ESP_RETURN_ON_ERROR(set_crc_locked(false), TAG, "Disable CRC frame");
   ESP_RETURN_ON_ERROR(set_tx_parity_locked(true), TAG, "Enable parity frame");
-  return write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
-                                       PN5180_TX_DATA_ENABLE);
+  ESP_RETURN_ON_ERROR(write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
+                                                    PN5180_TX_DATA_ENABLE),
+                      TAG, "Enable TX data no-CRC frame");
+  s_frame_mode = PN5180_FRAME_MODE_NO_CRC;
+  return ESP_OK;
 }
 
 static esp_err_t config_typea_crc_frame_locked(void) {
+  if (s_frame_mode == PN5180_FRAME_MODE_CRC)
+    return ESP_OK;
   ESP_RETURN_ON_ERROR(set_crc_locked(true), TAG, "Enable CRC frame");
   ESP_RETURN_ON_ERROR(set_tx_parity_locked(true), TAG, "Enable parity frame");
-  return write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
-                                       PN5180_TX_DATA_ENABLE);
+  ESP_RETURN_ON_ERROR(write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
+                                                    PN5180_TX_DATA_ENABLE),
+                      TAG, "Enable TX data CRC frame");
+  s_frame_mode = PN5180_FRAME_MODE_CRC;
+  return ESP_OK;
 }
 
 static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
@@ -683,6 +733,7 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
   size_t rx_len = 0;
   bool have_rx = false;
 
+  esp_rom_delay_us(200);
   do {
     ESP_RETURN_ON_ERROR(read_register_locked(PN5180_REG_IRQ_STATUS,
                                              &irq_status),
@@ -700,7 +751,7 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
       }
       (void)clear_irqs_locked();
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
+    vTaskDelay(pdMS_TO_TICKS(1));
   } while ((xTaskGetTickCount() - start) <= timeout);
 
   ESP_RETURN_ON_ERROR(set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE),
@@ -826,7 +877,7 @@ static esp_err_t poll_short_frame_locked(uint8_t short_frame, uint8_t *rx,
   ESP_RETURN_ON_ERROR(config_typea_short_frame_locked(), TAG,
                       "Configure short frame");
   return transceive_frame_locked(&short_frame, 1, 7, rx, rx_size, out_len,
-                                 250);
+                                 30);
 }
 
 static esp_err_t poll_target_once_locked(void) {
@@ -887,6 +938,9 @@ static esp_err_t probe_target_locked(uint32_t timeout_ms) {
 
   clear_target_report();
   s_next_poll_uses_wupa = true;
+  // Always reset the RF field once at probe entry so a card left in
+  // ISO14443-4 Protocol state from a previous session returns to IDLE and
+  // responds to WUPA/REQA immediately.
   ESP_RETURN_ON_ERROR(restart_rf_field_locked(), TAG,
                       "RF restart before card probe");
 
@@ -901,7 +955,7 @@ static esp_err_t probe_target_locked(uint32_t timeout_ms) {
 
     if (err != ESP_ERR_NOT_FOUND)
       (void)restart_rf_field_locked();
-    vTaskDelay(pdMS_TO_TICKS(120));
+    vTaskDelay(pdMS_TO_TICKS(25));
   } while ((xTaskGetTickCount() - start) <= timeout_ticks);
 
   report_detail("PN5180 ready, but no ISO14443-4 NFC smartcard found.");
@@ -945,6 +999,7 @@ static esp_err_t reader_init_iso14443a_locked(void) {
   ESP_RETURN_ON_ERROR(write_register_or_mask_locked(PN5180_REG_TX_CONFIG,
                                                    PN5180_TX_DATA_ENABLE),
                       TAG, "Enable TX data");
+  s_frame_mode = PN5180_FRAME_MODE_SHORT;
   ESP_RETURN_ON_ERROR(rf_on_locked(), TAG, "RF_ON");
   return wait_rf_field_on_locked();
 }
@@ -1116,6 +1171,7 @@ static esp_err_t iso_dep_transmit_apdu_locked(const uint8_t *apdu,
 
     if ((pcb & ISO14443_4_I_BLOCK_CHAINING) != 0) {
       const uint8_t next_block = (pcb ^ 1U) & 0x01U;
+      s_session.block_number = next_block;
       ack[0] = ISO14443_4_R_ACK_BASE | next_block;
       tx = ack;
       tx_len = sizeof(ack);
@@ -1138,7 +1194,7 @@ static esp_err_t iso_dep_transmit_apdu_locked(const uint8_t *apdu,
       memcpy(response, assembled, assembled_len);
     *sw = ((uint16_t)assembled[assembled_len - 2U] << 8) |
           assembled[assembled_len - 1U];
-    s_session.block_number ^= 1;
+    s_session.block_number = (pcb ^ 1U) & 0x01U;
     ESP_LOGI(TAG, "ISO-DEP APDU OK: response=%u SW=%04X",
              (unsigned)assembled_len, *sw);
     report_detail("PN5180 APDU OK; response=%u SW=%04X.",

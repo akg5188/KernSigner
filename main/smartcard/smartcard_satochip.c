@@ -118,6 +118,7 @@ static const char k_satochip_subca_pem[] =
     "ppK2S2/ObbWSt5aAGi4EfpGZ93E=\n"
     "-----END CERTIFICATE-----\n";
 
+#ifdef CONFIG_KSIG_SATOCHIP_ALLOW_TEST_CA_DIAGNOSTIC
 static const char k_satochip_test_ca_pem[] =
     "-----BEGIN CERTIFICATE-----\n"
     "MIIB/TCCAYOgAwIBAgIBATAKBggqhkjOPQQDBDBGMQswCQYDVQQGEwJCRTERMA8G\n"
@@ -147,6 +148,7 @@ static const char k_satochip_test_subca_pem[] =
     "NnWhnP1zdEq9J+/2QvPa5U4xhPiOKxY3F/AvGdYHnuJoVyYIBAd5B4wCMGhQ8Cyo\n"
     "ZQfFcG9vih3KSrn0rgXqpY+k+ceOHoYc9/DsNyG8ycHZWZQ5dOWVfVPLCA==\n"
     "-----END CERTIFICATE-----\n";
+#endif
 
 typedef struct {
   uint8_t authentikey[33];
@@ -3651,6 +3653,181 @@ done:
   return err;
 }
 
+esp_err_t smartcard_satochip_sign_digest_batch(
+    const char *pin, const smartcard_satochip_sign_item_t *items,
+    size_t item_count, uint32_t timeout_ms, char *detail, size_t detail_len) {
+  if (detail && detail_len)
+    detail[0] = '\0';
+  if (!pin || !items || item_count == 0)
+    return ESP_ERR_INVALID_ARG;
+
+  for (size_t i = 0; i < item_count; i++) {
+    if (!items[i].path || !items[i].digest || !items[i].out)
+      return ESP_ERR_INVALID_ARG;
+    memset(items[i].out, 0, sizeof(*items[i].out));
+    items[i].out->err = ESP_ERR_INVALID_STATE;
+    snprintf(items[i].out->path, sizeof(items[i].out->path), "%s",
+             items[i].path);
+    snprintf(items[i].out->detail, sizeof(items[i].out->detail),
+             "Signing hash with Satochip.");
+  }
+
+  satochip_session_t session;
+  memset(&session, 0, sizeof(session));
+  smartcard_satochip_account_t account;
+  memset(&account, 0, sizeof(account));
+
+  char session_detail[256] = {0};
+  esp_err_t err = satochip_session_open(&session, timeout_ms, session_detail,
+                                        sizeof(session_detail));
+  if (err == ESP_OK) {
+    err = satochip_session_verify_pin(&session, pin, timeout_ms, session_detail,
+                                      sizeof(session_detail));
+  }
+  if (err == ESP_OK) {
+    err = satochip_session_load_authentikey(&session, timeout_ms,
+                                            session_detail,
+                                            sizeof(session_detail));
+  }
+  if (err != ESP_OK) {
+    if (session_detail[0] == '\0') {
+      snprintf(session_detail, sizeof(session_detail),
+               "Satochip session failed: %s.", esp_err_to_name(err));
+    }
+    for (size_t i = 0; i < item_count; i++) {
+      items[i].out->sw = session.sw;
+      items[i].out->err = err;
+      snprintf(items[i].out->detail, sizeof(items[i].out->detail), "%s",
+               session_detail);
+    }
+    if (detail && detail_len)
+      snprintf(detail, detail_len, "%s", session_detail);
+    secure_zero(&account, sizeof(account));
+    secure_zero(&session, sizeof(session));
+    return err;
+  }
+
+  char last_path[96] = {0};
+  bool has_cached_account = false;
+  esp_err_t first_err = ESP_OK;
+
+  for (size_t i = 0; i < item_count; i++) {
+    smartcard_satochip_signature_t *out = items[i].out;
+    const char *path = items[i].path;
+    const uint8_t *digest = items[i].digest;
+
+    if (!has_cached_account || strcmp(last_path, path) != 0) {
+      err = satochip_session_read_key(&session, path, &account, timeout_ms);
+      if (err != ESP_OK) {
+        has_cached_account = false;
+        out->sw = session.sw;
+        out->err = err;
+        snprintf(out->detail, sizeof(out->detail), "Signing path read failed: %s",
+                 account.detail);
+        if (first_err == ESP_OK)
+          first_err = err;
+        if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND)
+          break;
+        continue;
+      }
+      snprintf(last_path, sizeof(last_path), "%s", path);
+      has_cached_account = true;
+    }
+
+    if (items[i].expected_compressed_pubkey &&
+        (!account.has_compressed_pubkey ||
+         memcmp(account.compressed_pubkey, items[i].expected_compressed_pubkey,
+                sizeof(account.compressed_pubkey)) != 0)) {
+      if (account.has_compressed_pubkey) {
+        memcpy(out->compressed_pubkey, account.compressed_pubkey,
+               sizeof(out->compressed_pubkey));
+        out->has_compressed_pubkey = true;
+      }
+      out->err = ESP_ERR_NOT_FOUND;
+      snprintf(out->detail, sizeof(out->detail),
+               "Signing path pubkey does not match current card: %s.", path);
+      if (first_err == ESP_OK)
+        first_err = ESP_ERR_NOT_FOUND;
+      continue;
+    }
+
+    uint8_t sign_apdu[5 + 32];
+    sign_apdu[0] = SATOCHIP_CLA;
+    sign_apdu[1] = SATOCHIP_INS_SIGN_TRANSACTION_HASH;
+    sign_apdu[2] = 0xFF;
+    sign_apdu[3] = 0x00;
+    sign_apdu[4] = 32;
+    memcpy(sign_apdu + 5, digest, 32);
+
+    uint8_t response[SMARTCARD_CCID_RESPONSE_MAX_LEN];
+    size_t payload_len = 0;
+    uint16_t sw = 0;
+    err = satochip_transmit_card(&session.sc, sign_apdu, sizeof(sign_apdu),
+                                 response, sizeof(response), &payload_len, &sw,
+                                 timeout_ms);
+    secure_zero(sign_apdu, sizeof(sign_apdu));
+    session.sw = sw;
+    out->sw = sw;
+    satochip_log_response("SIGN_HASH", err, sw, payload_len);
+    if (err != ESP_OK) {
+      out->err = err;
+      snprintf(out->detail, sizeof(out->detail), "SIGN_HASH send failed: %s.",
+               esp_err_to_name(err));
+      if (first_err == ESP_OK)
+        first_err = err;
+      break;
+    }
+    if (sw != 0x9000) {
+      has_cached_account = false;
+      out->err = ESP_ERR_INVALID_RESPONSE;
+      snprintf(out->detail, sizeof(out->detail), "SIGN_HASH returned SW=%04X.",
+               sw);
+      if (first_err == ESP_OK)
+        first_err = out->err;
+      continue;
+    }
+
+    err = satochip_parse_der_signature_compact(response, payload_len,
+                                               out->compact);
+    if (err != ESP_OK) {
+      out->err = err;
+      snprintf(out->detail, sizeof(out->detail),
+               "Signature DER parsing failed.");
+      if (first_err == ESP_OK)
+        first_err = err;
+      continue;
+    }
+
+    err = satochip_recover_signature_recid(
+        digest, out->compact, account.compressed_pubkey, &out->recovery_id);
+    if (err != ESP_OK) {
+      out->err = err;
+      snprintf(
+          out->detail, sizeof(out->detail),
+          "Signature recovery failed; could not confirm it comes from the current path.");
+      if (first_err == ESP_OK)
+        first_err = err;
+      continue;
+    }
+
+    memcpy(out->signature, out->compact, 64);
+    out->signature[64] = out->recovery_id;
+    memcpy(out->compressed_pubkey, account.compressed_pubkey,
+           sizeof(out->compressed_pubkey));
+    snprintf(out->address, sizeof(out->address), "%s", account.address);
+    out->has_signature = true;
+    out->has_address = account.has_address;
+    out->has_compressed_pubkey = account.has_compressed_pubkey;
+    snprintf(out->detail, sizeof(out->detail), "Satochip signing succeeded: %s.",
+             out->address);
+    out->err = ESP_OK;
+  }
+
+  secure_zero(&account, sizeof(account));
+  secure_zero(&session, sizeof(session));
+  return first_err;
+}
+
 void smartcard_satochip_format_status(const smartcard_satochip_status_t *status,
                                       char *out, size_t out_len) {
   if (!out || out_len == 0)
@@ -5108,9 +5285,12 @@ esp_err_t smartcard_satochip_card_verify_authenticity(
       {.ca_pem = k_satochip_ca_pem,
        .subca_pem = k_satochip_subca_pem,
        .label = "production"},
+#ifdef CONFIG_KSIG_SATOCHIP_ALLOW_TEST_CA_DIAGNOSTIC
       {.ca_pem = k_satochip_test_ca_pem,
        .subca_pem = k_satochip_test_subca_pem,
-       .label = "test"}};
+       .label = "test"},
+#endif
+  };
   char chain_error[256] = {0};
   bool chain_ok = false;
   bool test_chain = false;

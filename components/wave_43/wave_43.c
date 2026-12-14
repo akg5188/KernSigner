@@ -445,7 +445,7 @@ static lv_display_t *bsp_display_lcd_init(void) {
               .ver_res = BSP_LCD_V_RES,
               .buffer_height = 80,
               .use_psram = false,
-              .enable_ppa_accel = true,
+              .enable_ppa_accel = false,
               .require_double_buffer = false,
           },
       .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
@@ -483,9 +483,10 @@ static lv_indev_t *bsp_display_indev_init(lv_display_t *disp) {
 
 lv_display_t *bsp_display_start(void) {
   esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
-  // Larger task stack: libwally descriptor parsing has deep call chains
+  // Larger task stack: libwally descriptor parsing has deep call chains.
+  // Keep stack in PSRAM so internal SRAM stays free for DMA/USB/display.
   adapter_cfg.task_stack_size = 16384;
-  adapter_cfg.stack_in_psram = false;
+  adapter_cfg.stack_in_psram = true;
   esp_err_t ret = esp_lv_adapter_init(&adapter_cfg);
   if (ret != ESP_OK) {
     ESP_LOGE(TAG, "LVGL adapter init failed: %s", esp_err_to_name(ret));

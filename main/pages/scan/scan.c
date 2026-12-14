@@ -1183,9 +1183,13 @@ static void web3_add_transaction_details(lv_obj_t *parent,
         contains_ci(tx.method, "approve")
             ? scan_tr("scan.token_approval_notice",
                       "This is a token approval. Check the spender and amount.")
-            : scan_tr("scan.contract_interaction_notice",
-                      "This is a contract interaction. Check the DApp, "
-                      "contract address, and amount.");
+            : (!tx.method[0] || !tx.has_to)
+                  ? scan_tr("scan.blind_sign_notice",
+                            "Blind signing: unverified contract data. Verify "
+                            "the DApp and contract address carefully.")
+                  : scan_tr("scan.contract_interaction_notice",
+                            "This is a contract interaction. Check the DApp, "
+                            "contract address, and amount.");
     web3_add_detail_field(parent, scan_tr("common.warning", "Warning"),
                           notice, true);
   }
@@ -1672,6 +1676,14 @@ done:
   return ok;
 }
 
+typedef struct {
+  size_t input_index;
+  const struct wally_map_item *item;
+  char path[96];
+  uint8_t digest[WALLY_TXHASH_LEN];
+  smartcard_satochip_signature_t sig;
+} psbt_card_sign_job_t;
+
 static size_t psbt_sign_with_satochip(struct wally_psbt *psbt, const char *pin,
                                       bool sign_testnet, char *detail,
                                       size_t detail_len) {
@@ -1692,7 +1704,36 @@ static size_t psbt_sign_with_satochip(struct wally_psbt *psbt, const char *pin,
     return 0;
   }
 
-  size_t signatures_added = 0;
+  size_t max_jobs = 0;
+  for (size_t i = 0; i < psbt->num_inputs; i++)
+    max_jobs += psbt->inputs[i].keypaths.num_items;
+
+  if (max_jobs == 0 || psbt->num_inputs == 0) {
+    wally_tx_free(tx);
+    if (detail && detail_len && detail[0] == '\0') {
+      snprintf(detail, detail_len, "%s",
+               scan_tr("scan.no_card_signable_inputs",
+                       "No inputs signable by the current smartcard were found."));
+    }
+    return 0;
+  }
+
+  psbt_card_sign_job_t *jobs = calloc(max_jobs, sizeof(*jobs));
+  smartcard_satochip_sign_item_t *batch_items =
+      calloc(max_jobs, sizeof(*batch_items));
+  bool *input_signed = calloc(psbt->num_inputs, sizeof(*input_signed));
+  if (!jobs || !batch_items || !input_signed) {
+    free(jobs);
+    free(batch_items);
+    free(input_signed);
+    wally_tx_free(tx);
+    snprintf(detail, detail_len, "%s",
+             scan_tr("scan.no_card_signable_inputs",
+                     "No inputs signable by the current smartcard were found."));
+    return 0;
+  }
+
+  size_t job_count = 0;
   for (size_t i = 0; i < psbt->num_inputs; i++) {
     btc_derivation_script_t script_type =
         btc_satochip_input_script_type(psbt, i);
@@ -1702,10 +1743,10 @@ static size_t psbt_sign_with_satochip(struct wally_psbt *psbt, const char *pin,
       if (!item->key || item->key_len != EC_PUBLIC_KEY_LEN || !item->value)
         continue;
 
-      char path[96];
+      psbt_card_sign_job_t *job = &jobs[job_count];
       if (!btc_derivation_satochip_sign_path(item->value, item->value_len,
-                                             script_type, sign_testnet, 0, path,
-                                             sizeof(path))) {
+                                             script_type, sign_testnet, 0,
+                                             job->path, sizeof(job->path))) {
         snprintf(detail, detail_len,
                  scan_tr("scan.input_card_path_parse_failed",
                          "Input %zu smartcard signing path could not be parsed."),
@@ -1713,67 +1754,118 @@ static size_t psbt_sign_with_satochip(struct wally_psbt *psbt, const char *pin,
         continue;
       }
 
-      uint8_t digest[WALLY_TXHASH_LEN];
-      if (!btc_input_signature_hash(psbt, tx, i, digest, detail, detail_len))
-        continue;
-
-      smartcard_satochip_signature_t sig;
-      memset(&sig, 0, sizeof(sig));
-      esp_err_t err = smartcard_satochip_sign_evm_digest(pin, path, digest,
-                                                         &sig, 25000);
-      if (err != ESP_OK || !sig.has_signature) {
-        snprintf(detail, detail_len,
-                 scan_tr("scan.input_card_sign_failed",
-                         "Input %zu smartcard signing failed: %s\n%s"),
-                 i, esp_err_to_name(err), sig.detail);
-        secure_memzero(&sig, sizeof(sig));
-        secure_memzero(digest, sizeof(digest));
+      if (!btc_input_signature_hash(psbt, tx, i, job->digest, detail,
+                                    detail_len)) {
+        secure_memzero(job, sizeof(*job));
         continue;
       }
 
-      if (!sig.has_compressed_pubkey ||
-          memcmp(sig.compressed_pubkey, item->key, EC_PUBLIC_KEY_LEN) != 0) {
-        snprintf(detail, detail_len,
-                 scan_tr("scan.input_path_not_on_card",
-                         "Input %zu path is not on the current smartcard: %s"),
-                 i, path);
-        secure_memzero(&sig, sizeof(sig));
-        secure_memzero(digest, sizeof(digest));
+      job->input_index = i;
+      job->item = item;
+      batch_items[job_count].path = job->path;
+      batch_items[job_count].digest = job->digest;
+      batch_items[job_count].expected_compressed_pubkey = item->key;
+      batch_items[job_count].out = &job->sig;
+      job_count++;
+    }
+  }
+
+  char session_detail[256] = {0};
+  esp_err_t batch_err = ESP_OK;
+  if (job_count > 0) {
+    batch_err = smartcard_satochip_sign_digest_batch(
+        pin, batch_items, job_count, 25000, session_detail,
+        sizeof(session_detail));
+  }
+
+  size_t signatures_added = 0;
+  if (session_detail[0] != '\0') {
+    if (detail && detail_len)
+      snprintf(detail, detail_len, "%s", session_detail);
+  } else {
+    char first_failure[256] = {0};
+    for (size_t k = 0; k < job_count; k++) {
+      psbt_card_sign_job_t *job = &jobs[k];
+      size_t i = job->input_index;
+      const struct wally_map_item *item = job->item;
+      if (input_signed[i])
+        continue;
+
+      if (job->sig.err != ESP_OK || !job->sig.has_signature) {
+        if (first_failure[0] == '\0') {
+          if (job->sig.has_compressed_pubkey &&
+              memcmp(job->sig.compressed_pubkey, item->key,
+                     EC_PUBLIC_KEY_LEN) != 0) {
+            snprintf(first_failure, sizeof(first_failure),
+                     scan_tr("scan.input_path_not_on_card",
+                             "Input %zu path is not on the current smartcard: %s"),
+                     i, job->path);
+          } else {
+            snprintf(first_failure, sizeof(first_failure),
+                     scan_tr("scan.input_card_sign_failed",
+                             "Input %zu smartcard signing failed: %s\n%s"),
+                     i, esp_err_to_name(job->sig.err), job->sig.detail);
+          }
+        }
+        continue;
+      }
+
+      if (!job->sig.has_compressed_pubkey ||
+          memcmp(job->sig.compressed_pubkey, item->key, EC_PUBLIC_KEY_LEN) !=
+              0) {
+        if (first_failure[0] == '\0') {
+          snprintf(first_failure, sizeof(first_failure),
+                   scan_tr("scan.input_path_not_on_card",
+                           "Input %zu path is not on the current smartcard: %s"),
+                   i, job->path);
+        }
         continue;
       }
 
       unsigned char der[EC_SIGNATURE_DER_MAX_LEN + 1];
       size_t der_len = 0;
-      if (wally_ec_sig_to_der(sig.compact, sizeof(sig.compact), der,
+      if (wally_ec_sig_to_der(job->sig.compact, sizeof(job->sig.compact), der,
                               sizeof(der), &der_len) != WALLY_OK ||
           der_len + 1 > sizeof(der)) {
-        snprintf(detail, detail_len,
-                 scan_tr("scan.input_signature_der_failed",
-                         "Input %zu signature DER encoding failed."),
-                 i);
-        secure_memzero(&sig, sizeof(sig));
-        secure_memzero(digest, sizeof(digest));
+        if (first_failure[0] == '\0') {
+          snprintf(first_failure, sizeof(first_failure),
+                   scan_tr("scan.input_signature_der_failed",
+                           "Input %zu signature DER encoding failed."),
+                   i);
+        }
         continue;
       }
 
       der[der_len++] = (unsigned char)btc_input_sighash_byte(psbt, i);
-      if (wally_psbt_add_input_signature(psbt, i, item->key, item->key_len,
-                                         der, der_len) == WALLY_OK) {
+      if (wally_psbt_add_input_signature(psbt, i, item->key, item->key_len, der,
+                                         der_len) == WALLY_OK) {
+        input_signed[i] = true;
         signatures_added++;
-      } else {
-        snprintf(detail, detail_len,
+      } else if (first_failure[0] == '\0') {
+        snprintf(first_failure, sizeof(first_failure),
                  scan_tr("scan.input_write_psbt_signature_failed",
                          "Input %zu PSBT signature write failed."),
                  i);
       }
-
       secure_memzero(der, sizeof(der));
-      secure_memzero(&sig, sizeof(sig));
-      secure_memzero(digest, sizeof(digest));
-      break;
+    }
+
+    if (signatures_added == 0 && detail && detail_len) {
+      if (first_failure[0] != '\0') {
+        snprintf(detail, detail_len, "%s", first_failure);
+      } else if (batch_err != ESP_OK && detail[0] == '\0') {
+        snprintf(detail, detail_len,
+                 scan_tr("scan.input_card_sign_failed",
+                         "Input %zu smartcard signing failed: %s\n%s"),
+                 (size_t)0, esp_err_to_name(batch_err), "");
+      }
     }
   }
 
+  secure_memzero(jobs, max_jobs * sizeof(*jobs));
+  free(jobs);
+  free(batch_items);
+  free(input_signed);
   wally_tx_free(tx);
   if (signatures_added > 0) {
     snprintf(detail, detail_len,
@@ -1831,8 +1923,10 @@ static output_type_t classify_output(size_t output_index,
 
 static void back_button_cb(lv_event_t *e) {
   (void)e;
-  if (web3_sign_task_handle &&
-      !__atomic_load_n(&web3_sign_task_done, __ATOMIC_ACQUIRE)) {
+  if ((web3_sign_task_handle &&
+       !__atomic_load_n(&web3_sign_task_done, __ATOMIC_ACQUIRE)) ||
+      (btc_satochip_sign_task_handle &&
+       !__atomic_load_n(&btc_satochip_sign_task_done, __ATOMIC_ACQUIRE))) {
     dialog_show_error(scan_tr("scan.signing_wait",
                               "Signing is in progress. Please wait."),
                       NULL, 1600);
@@ -3353,7 +3447,7 @@ static void web3_pin_ready_cb(lv_event_t *event) {
       scan_tr("scan.smartcard_signing", "Smartcard signing"),
       scan_tr("sign.signing", "Signing"), DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
-  web3_sign_poll_timer = lv_timer_create(web3_sign_poll_cb, 100, NULL);
+  web3_sign_poll_timer = lv_timer_create(web3_sign_poll_cb, 20, NULL);
 }
 
 static void web3_show_pin_input(const web3_sign_request_t *req) {
@@ -4777,8 +4871,12 @@ static bool create_psbt_info_display(void) {
     return false;
   }
   uint64_t total_input_value = 0;
+  bool has_missing_input_value = false;
   for (size_t i = 0; i < num_inputs; i++) {
     input_amounts[i] = psbt_get_input_value(current_psbt, i);
+    if (input_amounts[i] == 0) {
+      has_missing_input_value = true;
+    }
     total_input_value += input_amounts[i];
   }
 
@@ -4801,7 +4899,8 @@ static bool create_psbt_info_display(void) {
   for (size_t i = 0; i < num_outputs; i++) {
     total_output_value += global_tx->outputs[i].satoshi;
   }
-  uint64_t fee = (total_input_value > total_output_value)
+  bool invalid_fee = has_missing_input_value || (total_input_value < total_output_value);
+  uint64_t fee = (!invalid_fee && total_input_value > total_output_value)
                      ? (total_input_value - total_output_value)
                      : 0;
 
@@ -5054,7 +5153,22 @@ static bool create_psbt_info_display(void) {
     global_tx = NULL;
   }
 
-  if (fee > 0) {
+  if (invalid_fee) {
+    lv_obj_t *separator2 = lv_obj_create(psbt_info_container);
+    lv_obj_set_size(separator2, LV_PCT(100), 2);
+    lv_obj_set_style_bg_color(separator2, main_color(), 0);
+    lv_obj_set_style_bg_opa(separator2, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(separator2, 0, 0);
+
+    lv_obj_t *fee_warn = theme_create_label(
+        psbt_info_container,
+        scan_tr("scan.fee_unknown_warning",
+                "Warning: Input UTXO missing, fee cannot be verified!"),
+        false);
+    lv_obj_set_style_text_color(fee_warn, error_color(), 0);
+    lv_obj_set_width(fee_warn, LV_PCT(100));
+    lv_label_set_long_mode(fee_warn, LV_LABEL_LONG_WRAP);
+  } else if (fee > 0) {
     lv_obj_t *separator2 = lv_obj_create(psbt_info_container);
     lv_obj_set_size(separator2, LV_PCT(100), 2);
     lv_obj_set_style_bg_color(separator2, main_color(), 0);
@@ -5066,6 +5180,17 @@ static bool create_psbt_info_display(void) {
                              scan_tr("scan.fee_label", "Fee:"), fee,
                              error_color());
     lv_obj_set_width(fee_row, LV_PCT(100));
+
+    if (fee > total_input_value / 10 || fee >= 1000000ULL) {
+      lv_obj_t *high_fee_warn = theme_create_label(
+          psbt_info_container,
+          scan_tr("scan.high_fee_warning",
+                  "Warning: Unusually high transaction fee!"),
+          false);
+      lv_obj_set_style_text_color(high_fee_warn, error_color(), 0);
+      lv_obj_set_width(high_fee_warn, LV_PCT(100));
+      lv_label_set_long_mode(high_fee_warn, LV_LABEL_LONG_WRAP);
+    }
   }
 
   lv_obj_t *button_container = lv_obj_create(psbt_info_container);
@@ -5300,16 +5425,17 @@ static void start_psbt_satochip_sign(const char *pin_text) {
       scan_tr("sign.signing", "Signing"), DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       btc_satochip_sign_task, "btc_card_sign",
       BTC_SATOCHIP_SIGN_TASK_STACK_SIZE, NULL, 4,
-      &btc_satochip_sign_task_handle, 1);
+      &btc_satochip_sign_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  btc_satochip_sign_task_with_caps = (ok == pdPASS);
   if (ok != pdPASS) {
-    btc_satochip_sign_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    btc_satochip_sign_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         btc_satochip_sign_task, "btc_card_sign",
         BTC_SATOCHIP_SIGN_TASK_STACK_SIZE, NULL, 4,
-        &btc_satochip_sign_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        &btc_satochip_sign_task_handle, 1);
   }
   if (ok != pdPASS) {
     secure_memzero(btc_satochip_sign_task_pin,
@@ -5327,7 +5453,7 @@ static void start_psbt_satochip_sign(const char *pin_text) {
   }
 
   btc_satochip_sign_poll_timer =
-      lv_timer_create(btc_satochip_sign_poll_cb, 100, NULL);
+      lv_timer_create(btc_satochip_sign_poll_cb, 20, NULL);
 }
 
 static void btc_satochip_pin_ready_cb(lv_event_t *e) {

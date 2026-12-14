@@ -465,7 +465,20 @@ static void update_scan_status(const char *text) {
   bsp_display_unlock();
 }
 
+static void deferred_return_cb(void *user_data) {
+  (void)user_data;
+  if (return_callback)
+    return_callback();
+}
+
+static void queue_return_callback(void) {
+  if (!return_callback)
+    return;
+  (void)lv_async_call(deferred_return_cb, NULL);
+}
+
 static void completion_timer_cb(lv_timer_t *timer) {
+  (void)timer;
   if (scan_completed && return_callback && !closing &&
       !destruction_in_progress) {
     closing = true;
@@ -475,17 +488,18 @@ static void completion_timer_cb(lv_timer_t *timer) {
     if (camera_event_group)
       xEventGroupClearBits(camera_event_group, CAMERA_EVENT_TASK_RUN);
 
-    vTaskDelay(pdMS_TO_TICKS(50));
-    return_callback();
+    queue_return_callback();
   }
 }
 
 static void touch_event_cb(lv_event_t *e) {
-  if (closing || settings_overlay)
+  (void)e;
+  if (closing || settings_overlay || destruction_in_progress)
     return;
   closing = true;
-  if (return_callback)
-    return_callback();
+  if (camera_event_group)
+    xEventGroupClearBits(camera_event_group, CAMERA_EVENT_TASK_RUN);
+  queue_return_callback();
 }
 
 // --- Camera settings overlay ---
@@ -677,7 +691,7 @@ static bool allocate_decode_buffer(void) {
       (decode_buffer_size + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
       ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
 
-  decode_buffer = allocate_internal_buffer_with_fallback(decode_buffer_size);
+  decode_buffer = allocate_buffer_with_fallback(decode_buffer_size);
   if (!decode_buffer) {
     ESP_LOGE(TAG, "Failed to allocate decode buffer");
     decode_buffer_size = 0;
@@ -1619,21 +1633,22 @@ static bool qr_decoder_init(uint32_t width, uint32_t height) {
     goto error;
   }
 
-  // Pin decode task to Core 1 to avoid competing with camera task on Core 0
-  BaseType_t task_result = xTaskCreatePinnedToCore(
+  // Pin decode task to Core 1 to avoid competing with camera task on Core 0.
+  // Prefer PSRAM stack so internal SRAM stays available for DMA/driver buffers.
+  BaseType_t task_result = xTaskCreatePinnedToCoreWithCaps(
       qr_decode_task, "qr_decode", QR_DECODE_TASK_STACK_SIZE, NULL,
-      QR_DECODE_TASK_PRIORITY, &qr_decode_task_handle, 1);
-  qr_decode_task_with_caps = false;
+      QR_DECODE_TASK_PRIORITY, &qr_decode_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  qr_decode_task_with_caps = (task_result == pdPASS);
   if (task_result != pdPASS) {
     ESP_LOGW(TAG,
-             "QR decode task internal stack failed; internal=%u spiram=%u",
+             "QR decode task PSRAM stack failed; internal=%u spiram=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    task_result = xTaskCreatePinnedToCoreWithCaps(
+    task_result = xTaskCreatePinnedToCore(
         qr_decode_task, "qr_decode", QR_DECODE_TASK_STACK_SIZE, NULL,
-        QR_DECODE_TASK_PRIORITY, &qr_decode_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    qr_decode_task_with_caps = task_result == pdPASS;
+        QR_DECODE_TASK_PRIORITY, &qr_decode_task_handle, 1);
+    qr_decode_task_with_caps = false;
   }
   if (task_result != pdPASS) {
     ESP_LOGE(TAG, "Failed to create QR decode task; internal=%u spiram=%u",
@@ -1688,8 +1703,20 @@ static void qr_decoder_cleanup(void) {
   closing = true;
 
   if (qr_decode_task_handle && qr_task_done_sem) {
-    if (xSemaphoreTake(qr_task_done_sem, pdMS_TO_TICKS(500)) != pdTRUE)
-      ESP_LOGW(TAG, "Timeout waiting for QR decode task");
+    // Wait cooperatively up to 5 s (in 100 ms steps) so qr_decode_task can
+    // finish any active decode/display-lock section and suspend cleanly without
+    // corrupting heap or LVGL mutex state via forced vTaskDelete().
+    bool task_stopped = false;
+    for (int wait = 0; wait < 50; wait++) {
+      if (xSemaphoreTake(qr_task_done_sem, pdMS_TO_TICKS(100)) == pdTRUE) {
+        task_stopped = true;
+        break;
+      }
+    }
+    if (!task_stopped) {
+      ESP_LOGE(TAG,
+               "Timed out waiting for QR decode task to stop; forcing delete");
+    }
     if (qr_decode_task_with_caps)
       vTaskDeleteWithCaps(qr_decode_task_handle);
     else

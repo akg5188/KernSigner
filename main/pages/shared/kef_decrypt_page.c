@@ -41,6 +41,7 @@ static size_t decrypted_len = 0;
 
 /* Shared state between FreeRTOS task and LVGL timer */
 static volatile bool decrypt_done = false;
+static volatile bool decrypt_cancel_requested = false;
 static kef_error_t decrypt_result = KEF_OK;
 static TaskHandle_t decrypt_task_handle = NULL;
 
@@ -85,20 +86,26 @@ static void decrypt_task(void *arg) {
   /* Re-subscribe IDLE1 to WDT before exiting */
   esp_task_wdt_add(idle1);
 
-  decrypt_done = true;
+  __atomic_store_n(&decrypt_done, true, __ATOMIC_RELEASE);
   vTaskDelete(NULL);
 }
 
 /* LVGL timer polls for decrypt task completion */
 static void poll_timer_cb(lv_timer_t *timer) {
   (void)timer;
-  if (!decrypt_done)
+  if (!__atomic_load_n(&decrypt_done, __ATOMIC_ACQUIRE))
     return;
 
   /* Task finished — stop polling */
   lv_timer_del(poll_timer);
   poll_timer = NULL;
   decrypt_task_handle = NULL;
+
+  if (decrypt_cancel_requested) {
+    if (return_callback)
+      return_callback();
+    return;
+  }
 
   if (decrypt_result == KEF_OK) {
     if (success_callback)
@@ -136,7 +143,8 @@ static void keyboard_ready_cb(lv_event_t *e) {
   show_loading();
 
   /* Launch decryption on CPU 1 to keep LVGL (CPU 0) responsive */
-  decrypt_done = false;
+  decrypt_cancel_requested = false;
+  __atomic_store_n(&decrypt_done, false, __ATOMIC_RELEASE);
   if (xTaskCreatePinnedToCore(decrypt_task, "kef_dec", DECRYPT_TASK_STACK_SIZE,
                               NULL, 5, &decrypt_task_handle, 1) != pdPASS) {
     /* Fallback: if task creation fails, clean up and show error */
@@ -155,6 +163,13 @@ static void keyboard_ready_cb(lv_event_t *e) {
 
 static void back_btn_cb(lv_event_t *e) {
   (void)e;
+  if (decrypt_task_handle && !__atomic_load_n(&decrypt_done, __ATOMIC_ACQUIRE)) {
+    decrypt_cancel_requested = true;
+    dialog_show_error(
+        i18n_tr_or("dialog.processing", "Processing, please wait..."), NULL,
+        1200);
+    return;
+  }
   if (return_callback)
     return_callback();
 }
@@ -230,14 +245,19 @@ void kef_decrypt_page_hide(void) {
 
 void kef_decrypt_page_destroy(void) {
   if (decrypt_task_handle) {
-    vTaskDelete(decrypt_task_handle);
+    // Wait cooperatively for decrypt_task to finish and re-add IDLE1 to WDT
+    // instead of calling vTaskDelete() mid-PBKDF2.
+    while (!__atomic_load_n(&decrypt_done, __ATOMIC_ACQUIRE)) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+    }
     decrypt_task_handle = NULL;
   }
   if (poll_timer) {
     lv_timer_del(poll_timer);
     poll_timer = NULL;
   }
-  decrypt_done = false;
+  decrypt_cancel_requested = false;
+  __atomic_store_n(&decrypt_done, false, __ATOMIC_RELEASE);
   ui_text_input_destroy(&text_input);
   if (kef_screen) {
     lv_obj_del(kef_screen);

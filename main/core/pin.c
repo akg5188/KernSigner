@@ -37,19 +37,7 @@ static const char *FALLBACK_SALT_TAG = "C-KernSigner-fallback-salt-v1";
 static nvs_handle_t pin_nvs;
 static bool initialized = false;
 
-static void pin_power_off_protect(void) {
-  ESP_LOGW(TAG, "PIN protection shutdown requested");
-  mnemonic_slots_clear_all();
-  key_unload();
-  wallet_unload();
-  (void)bsp_pmic_init();
-  if (bsp_pmic_power_off() == ESP_OK)
-    return;
-
-  // Boards without PMIC power-off support cannot cut power in software, so
-  // restart into the boot PIN gate after clearing secrets from RAM.
-  esp_restart();
-}
+// Wipe helper forward declaration (used when max PIN failures are reached)
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -378,6 +366,13 @@ pin_verify_result_t pin_verify(const char *pin, size_t len) {
   nvs_get_u8(pin_nvs, KEY_MAX_FAIL, &max_fail);
   max_fail = PIN_DEFAULT_MAX_FAILURES;
 
+  if (fail_cnt >= max_fail) {
+    ESP_LOGW(TAG, "PIN failure limit already reached (%u/%u), wiping all data",
+             fail_cnt, max_fail);
+    pin_wipe_all();
+    return PIN_VERIFY_WIPED; // unreachable
+  }
+
   // Pre-increment failure count and commit before the slow PBKDF2 so that
   // a power-cut during verification cannot gift the attacker a free attempt.
   uint8_t pending_cnt = (fail_cnt < 255) ? fail_cnt + 1 : fail_cnt;
@@ -391,7 +386,7 @@ pin_verify_result_t pin_verify(const char *pin, size_t len) {
   if (compute_stored_pin_salt(salt, &used_hmac) != ESP_OK) {
     secure_memzero(salt, sizeof(salt));
     if (pending_cnt >= max_fail) {
-      pin_power_off_protect();
+      pin_wipe_all();
       return PIN_VERIFY_WIPED; // unreachable
     }
     return PIN_VERIFY_DELAY;
@@ -405,7 +400,7 @@ pin_verify_result_t pin_verify(const char *pin, size_t len) {
     secure_memzero(salt, sizeof(salt));
     secure_memzero(stored_hash, sizeof(stored_hash));
     if (pending_cnt >= max_fail) {
-      pin_power_off_protect();
+      pin_wipe_all();
       return PIN_VERIFY_WIPED; // unreachable
     }
     return PIN_VERIFY_DELAY;
@@ -473,9 +468,9 @@ pin_verify_result_t pin_verify(const char *pin, size_t len) {
 
   // Wrong PIN — failure count was already persisted above.
   if (pending_cnt >= max_fail) {
-    ESP_LOGW(TAG, "Max failures reached (%u/%u), powering off for protection",
+    ESP_LOGW(TAG, "Max failures reached (%u/%u), wiping all data",
              pending_cnt, max_fail);
-    pin_power_off_protect();
+    pin_wipe_all();
     return PIN_VERIFY_WIPED; // unreachable
   }
 
@@ -583,6 +578,11 @@ esp_err_t pin_set_max_failures(uint8_t max) {
 
 esp_err_t pin_wipe_all(void) {
   ESP_LOGW(TAG, "Wiping all data");
+
+  // Clear all in-memory secrets first
+  mnemonic_slots_clear_all();
+  key_unload();
+  wallet_unload();
 
   // Erase PIN NVS namespace
   if (initialized) {

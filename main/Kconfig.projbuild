@@ -28,6 +28,15 @@ menu "KernSigner Configuration"
             real-funds builds must enable this option so PIN setup/verification
             fails unless eFuse KEY5 is provisioned for the HMAC peripheral.
 
+    config KSIG_SATOCHIP_ALLOW_TEST_CA_DIAGNOSTIC
+        bool "Diagnostic: include Satochip test CA for card error messages"
+        default n
+        help
+            When enabled, authenticity check can recognize Satochip test-CA
+            certificates and report a specific test-card diagnostic message
+            (still rejected as non-production). Disabled by default in
+            release builds so test CA certificates are omitted from firmware.
+
     config KSIG_PN5180_ENABLED
         bool "Enable PN5180 NFC smartcard reader"
         default y if KSIG_BOARD_WAVE_43

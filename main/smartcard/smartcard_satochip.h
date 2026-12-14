@@ -219,9 +219,19 @@ esp_err_t smartcard_satochip_get_eth_account(const char *pin, const char *path,
 esp_err_t smartcard_satochip_get_web3_account(
     const char *pin, smartcard_satochip_web3_account_t *out,
     uint32_t timeout_ms, bool include_okx_multi_accounts);
+typedef struct {
+  const char *path;
+  const uint8_t *digest;
+  const uint8_t *expected_compressed_pubkey;
+  smartcard_satochip_signature_t *out;
+} smartcard_satochip_sign_item_t;
+
 esp_err_t smartcard_satochip_sign_evm_digest(
     const char *pin, const char *path, const uint8_t digest[32],
     smartcard_satochip_signature_t *out, uint32_t timeout_ms);
+esp_err_t smartcard_satochip_sign_digest_batch(
+    const char *pin, const smartcard_satochip_sign_item_t *items,
+    size_t item_count, uint32_t timeout_ms, char *detail, size_t detail_len);
 esp_err_t smartcard_satochip_get_btc_xpub(
     const char *pin, const char *path, const char *xtype, bool is_testnet,
     smartcard_satochip_btc_xpub_t *out, uint32_t timeout_ms);

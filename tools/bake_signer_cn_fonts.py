@@ -15,13 +15,44 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = REPO_ROOT / "main/ui/assets"
 SOURCE_GLOBS = ("main/**/*.c", "main/**/*.h")
 GENERATED_FONT_PREFIX = "signer_cn_"
-LATIN_FONT = Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf")
-ARABIC_FONT = Path("/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf")
-DEVANAGARI_FONT = Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf")
-THAI_FONT = Path("/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf")
+import sys
+
+def _pick_font(linux_path: str, win_candidates: tuple[str, ...]) -> Path:
+    p = Path(linux_path)
+    if p.exists():
+        return p
+    for cand in win_candidates:
+        wp = Path(cand)
+        if wp.exists():
+            return wp
+    return p
+
+LATIN_FONT = _pick_font(
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    ("C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"),
+)
+ARABIC_FONT = _pick_font(
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    ("C:/Windows/Fonts/tahoma.ttf", "C:/Windows/Fonts/arial.ttf"),
+)
+DEVANAGARI_FONT = _pick_font(
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    ("C:/Windows/Fonts/Nirmala.ttf",),
+)
+THAI_FONT = _pick_font(
+    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+    ("C:/Windows/Fonts/LeelawUI.ttf",),
+)
 CJK_TTC_FONT = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
 CJK_TTC_INDEX_SC = 2
-CJK_FONT = REPO_ROOT / "build/font_cache/NotoSansCJKSC-Regular.ttf"
+CJK_FONT = _pick_font(
+    str(REPO_ROOT / "build/font_cache/NotoSansCJKSC-Regular.ttf"),
+    (
+        "C:/Windows/Fonts/Dengb.ttf",
+        "C:/Windows/Fonts/simhei.ttf",
+    ),
+)
+HANGUL_FONT = Path("C:/Windows/Fonts/malgun.ttf") if Path("C:/Windows/Fonts/malgun.ttf").exists() else CJK_FONT
 FONT_SIZES = (20, 28)
 EXTRA_UI_SYMBOLS = (
     "：，。、；！？（）【】《》“”‘’·—"
@@ -75,6 +106,8 @@ def split_symbols(symbols: str) -> list[tuple[Path, str]]:
     devanagari = set()
     thai = set()
     cjk = set()
+    cjk_fallback = set()
+    hangul = set()
 
     for ch in symbols:
         cp = ord(ch)
@@ -90,24 +123,31 @@ def split_symbols(symbols: str) -> list[tuple[Path, str]]:
             devanagari.add(ch)
         elif 0x0E00 <= cp <= 0x0E7F:
             thai.add(ch)
+        elif 0xAC00 <= cp <= 0xD7AF:
+            hangul.add(ch)
+        elif cp in (0x2208, 0x30FB):
+            cjk_fallback.add(ch)
         elif (
-            0x2190 <= cp <= 0x22FF
-            or 0x2500 <= cp <= 0x257F
+            0x2500 <= cp <= 0x257F
             or 0x25A0 <= cp <= 0x25FF
             or 0x3000 <= cp <= 0x30FF
             or 0x4E00 <= cp <= 0x9FFF
-            or 0xAC00 <= cp <= 0xD7AF
             or 0xFF00 <= cp <= 0xFFEF
         ):
             cjk.add(ch)
         else:
             latin.add(ch)
 
+    noto_vf = Path("C:/Windows/Fonts/NotoSansSC-VF.ttf")
+    fallback_font = noto_vf if noto_vf.exists() else CJK_FONT
+
     return [
         (LATIN_FONT, "".join(sorted(latin))),
         (ARABIC_FONT, "".join(sorted(arabic))),
         (DEVANAGARI_FONT, "".join(sorted(devanagari))),
         (THAI_FONT, "".join(sorted(thai))),
+        (HANGUL_FONT, "".join(sorted(hangul))),
+        (fallback_font, "".join(sorted(cjk_fallback))),
         (CJK_FONT, "".join(sorted(cjk))),
     ]
 
@@ -119,6 +159,8 @@ def require_file(path: Path) -> None:
 
 def prepare_cjk_font() -> None:
     """Extract the SC face from Noto's TTC into a lv_font_conv-readable TTF."""
+    if CJK_FONT.exists():
+        return
     require_file(CJK_TTC_FONT)
     if CJK_FONT.exists() and CJK_FONT.stat().st_mtime >= CJK_TTC_FONT.stat().st_mtime:
         return
@@ -222,11 +264,19 @@ def main() -> None:
         for font, symbols in font_symbols:
             if symbols:
                 font_args.extend(["--font", str(font), "--symbols", symbols])
+        if sys.platform == "win32":
+            import os
+            npx_cache = Path(os.environ.get("LOCALAPPDATA", "")) / "npm-cache" / "_npx"
+            js_candidates = list(npx_cache.glob("*/node_modules/lv_font_conv/lv_font_conv.js"))
+            if js_candidates:
+                cmd_prefix = ["node", str(js_candidates[0])]
+            else:
+                cmd_prefix = ["npx.cmd", "--yes", "lv_font_conv"]
+        else:
+            cmd_prefix = ["npx", "--yes", "lv_font_conv"]
         subprocess.run(
             [
-                "npx",
-                "--yes",
-                "lv_font_conv",
+                *cmd_prefix,
                 "--size",
                 str(size),
                 "--bpp",

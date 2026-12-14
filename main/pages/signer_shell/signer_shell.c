@@ -3730,14 +3730,15 @@ static void card_info_start(void) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_card_info_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       card_info_task, "card_info", SATOCHIP_CONNECT_TASK_STACK_SIZE, NULL, 4,
-      &s_card_info_task_handle, 1);
+      &s_card_info_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
-    s_card_info_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_card_info_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         card_info_task, "card_info", SATOCHIP_CONNECT_TASK_STACK_SIZE, NULL, 4,
-        &s_card_info_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        &s_card_info_task_handle, 1);
   }
   if (ok != pdPASS) {
     s_card_info_task_handle = NULL;
@@ -4227,15 +4228,16 @@ static void satochip_tool_start(const char *pin_text) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_satochip_tool_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       satochip_tool_task, "satochip_tool", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_tool_task_handle, 1);
+      NULL, 4, &s_satochip_tool_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
-    s_satochip_tool_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_satochip_tool_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         satochip_tool_task, "satochip_tool", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_tool_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        NULL, 4, &s_satochip_tool_task_handle, 1);
   }
   if (ok != pdPASS) {
     secure_memzero(s_satochip_tool_pin, sizeof(s_satochip_tool_pin));
@@ -4292,20 +4294,21 @@ static void satochip_pin_ready_cb(lv_event_t *event) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_satochip_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       satochip_connect_task, "satochip_conn", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_task_handle, 1);
+      NULL, 4, &s_satochip_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
     ESP_LOGW(TAG,
-             "Satochip connect task internal stack failed; internal=%u min_internal=%u spiram=%u",
+             "Satochip connect task PSRAM stack failed; internal=%u min_internal=%u spiram=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    s_satochip_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_satochip_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         satochip_connect_task, "satochip_conn", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        NULL, 4, &s_satochip_task_handle, 1);
   }
   if (ok != pdPASS) {
     ESP_LOGE(TAG,
@@ -4732,15 +4735,16 @@ static void smartcard_probe_start(lv_obj_t *label) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_smartcard_probe_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       smartcard_probe_task, "card_probe", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_smartcard_probe_task_handle, 1);
+      NULL, 4, &s_smartcard_probe_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
-    s_smartcard_probe_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_smartcard_probe_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         smartcard_probe_task, "card_probe", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_smartcard_probe_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        NULL, 4, &s_smartcard_probe_task_handle, 1);
   }
   if (ok != pdPASS) {
     s_smartcard_probe_task_handle = NULL;
@@ -4879,15 +4883,16 @@ static void satochip_status_start(lv_obj_t *label) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_satochip_status_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       satochip_status_task, "card_status", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_status_task_handle, 1);
+      NULL, 4, &s_satochip_status_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
-    s_satochip_status_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_satochip_status_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         satochip_status_task, "card_status", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_status_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        NULL, 4, &s_satochip_status_task_handle, 1);
   }
   if (ok != pdPASS) {
     s_satochip_status_task_handle = NULL;
@@ -8286,15 +8291,16 @@ static void satochip_maint_start(void) {
                            DIALOG_STYLE_OVERLAY);
   lv_refr_now(NULL);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
+  s_satochip_maint_task_with_caps = true;
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
       satochip_maint_task, "satochip_maint", SATOCHIP_MAINT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_maint_task_handle, 1);
+      NULL, 4, &s_satochip_maint_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (ok != pdPASS) {
-    s_satochip_maint_task_with_caps = true;
-    ok = xTaskCreatePinnedToCoreWithCaps(
+    s_satochip_maint_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(
         satochip_maint_task, "satochip_maint", SATOCHIP_MAINT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_maint_task_handle, 1,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        NULL, 4, &s_satochip_maint_task_handle, 1);
   }
   if (ok != pdPASS) {
     s_satochip_maint_task_handle = NULL;

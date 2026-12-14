@@ -47,6 +47,7 @@ static char kef_id[64] = {0};
 static TaskHandle_t encrypt_task_handle = NULL;
 static lv_timer_t *encrypt_poll_timer = NULL;
 static volatile bool encrypt_done = false;
+static volatile bool encrypt_cancel_requested = false;
 static kef_error_t encrypt_result = KEF_OK;
 
 /* Key material */
@@ -158,14 +159,19 @@ static void key_changed_cb(lv_event_t *e) {
 
 static void destroy_overlay(void) {
   if (encrypt_task_handle) {
-    vTaskDelete(encrypt_task_handle);
+    // Wait cooperatively for encrypt_task to finish and re-add IDLE1 to WDT
+    // instead of calling vTaskDelete() mid-PBKDF2.
+    while (!__atomic_load_n(&encrypt_done, __ATOMIC_ACQUIRE)) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+    }
     encrypt_task_handle = NULL;
   }
   if (encrypt_poll_timer) {
     lv_timer_del(encrypt_poll_timer);
     encrypt_poll_timer = NULL;
   }
-  encrypt_done = false;
+  encrypt_cancel_requested = false;
+  __atomic_store_n(&encrypt_done, false, __ATOMIC_RELEASE);
   ui_text_input_destroy(&text_input);
 
   if (progress_dialog) {
@@ -187,6 +193,13 @@ static void destroy_overlay(void) {
 
 static void cancel_cb(lv_event_t *e) {
   (void)e;
+  if (encrypt_task_handle && !__atomic_load_n(&encrypt_done, __ATOMIC_ACQUIRE)) {
+    encrypt_cancel_requested = true;
+    dialog_show_error(
+        i18n_tr_or("dialog.processing", "Processing, please wait..."), NULL,
+        1200);
+    return;
+  }
   destroy_overlay();
   if (return_callback)
     return_callback();
@@ -250,7 +263,7 @@ static void encrypt_task(void *arg) {
   encrypt_key_copy_len = 0;
 
   esp_task_wdt_add(idle1);
-  encrypt_done = true;
+  __atomic_store_n(&encrypt_done, true, __ATOMIC_RELEASE);
   vTaskDelete(NULL);
 }
 
@@ -258,12 +271,19 @@ static void encrypt_task(void *arg) {
 
 static void encrypt_poll_timer_cb(lv_timer_t *timer) {
   (void)timer;
-  if (!encrypt_done)
+  if (!__atomic_load_n(&encrypt_done, __ATOMIC_ACQUIRE))
     return;
 
   lv_timer_del(encrypt_poll_timer);
   encrypt_poll_timer = NULL;
   encrypt_task_handle = NULL;
+
+  if (encrypt_cancel_requested) {
+    destroy_overlay();
+    if (return_callback)
+      return_callback();
+    return;
+  }
 
   if (encrypt_result == KEF_OK) {
     destroy_overlay();
@@ -350,7 +370,8 @@ static void password_ready_cb(lv_event_t *e) {
                            DIALOG_STYLE_OVERLAY);
 
   /* Launch encryption on CPU 1 */
-  encrypt_done = false;
+  encrypt_cancel_requested = false;
+  __atomic_store_n(&encrypt_done, false, __ATOMIC_RELEASE);
   if (xTaskCreatePinnedToCore(encrypt_task, "kef_enc", ENCRYPT_TASK_STACK_SIZE,
                               NULL, 5, &encrypt_task_handle, 1) != pdPASS) {
     SECURE_FREE_BUFFER(encrypt_key_copy, encrypt_key_copy_len);
