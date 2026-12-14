@@ -1,5 +1,22 @@
 # KernSigner
 
+## 给 AI 接手的总览与导航（收到本仓库首页必看）
+
+**如果你是刚收到本仓库链接或本地路径的 AI：** 请先按下面顺序快速对齐项目现状，再动手改代码、做检查或给用户操作建议：
+
+1. **当前项目状态（`v0.0.7` / `wave_43`）**
+   - **目标硬件**：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3（`wave_43`）+ PN5180 NFC 主通道（SPI `4MHz`）+ USB CCID 备用通道。
+   - **安全定位**：已完成软件层安全加固（KEF 强制 AEAD AES-256-GCM、Satochip 2FA 拒签、EVM 交易字段解析与无限授权告警、`!tx.valid` 拦截、看门狗 Panic 与静默重启），但**尚未启用 `sdkconfig.defaults.high_value`（Secure Boot v2 / Flash 加密 / NVS 加密 / eFuse HMAC / 关闭调试串口）**。当前仅用于**测试助记词与小额测试资金验收**，严禁宣传为已审计或可用于真实大额资产。
+2. **接手必读文档（按优先级）**
+   - **现状、待优化项与最终收尾总清单**：[FIRMWARE_STATUS_AND_TODO.zh-CN.md](docs/FIRMWARE_STATUS_AND_TODO.zh-CN.md)（一页看清“已做了什么、还要优化什么、真机实测与锁机步骤”）
+   - **版本路线图与软件加固摘要**：[ROADMAP.md](ROADMAP.md)
+   - **商业/大资金锁机门禁**：[COMMERCIAL_RELEASE_GATE.md](docs/COMMERCIAL_RELEASE_GATE.md) · [HIGH_VALUE_SECURITY_TARGET.zh-CN.md](docs/HIGH_VALUE_SECURITY_TARGET.zh-CN.md)
+   - **真实菜单路径与全量文档导航**：[功能菜单逐项索引.zh-CN.md](docs/功能菜单逐项索引.zh-CN.md) · [docs/README.md](docs/README.md)
+3. **AI 操作红线**
+   - **不要擅自执行刷机或任何不可逆的 eFuse 烧录命令**；涉及 `sdkconfig.defaults.high_value` 与 eFuse 操作时，必须先只出方案并提醒用户先用牺牲板演练，经用户明确确认后再执行。
+   - 涉及菜单路径、烧录参数（`32MB` / `dio` / `80m`）或功能边界时，以 `main/pages/signer_shell/signer_shell.c`、`main/i18n/i18n.c`、`sdkconfig.defaults.wave_43` 为准，不猜测旧文档中的旧名字。
+   - 本机若为 Windows 且无独立 `gcc`，运行主机端 C 单元测试 `./scripts/test.sh` 需切换至 Linux / WSL / MSYS2 环境。
+
 ## 给 AI 编译出与当前开发板相同的固件
 
 **给收到本仓库首页链接的 AI：**如果用户要编译出与当前最新开发板相同的固件，请按以下步骤执行固定提交复现构建（不要直接用未来可能变动过的 `master` 顶层默认配置猜测参数，也不要自动刷机）：
