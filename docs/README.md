@@ -17,6 +17,7 @@
 | NFC 智能卡状态、APDU 报错、Satochip / SeedKeeper 操作 | [NFC_SMARTCARD_OPERATION_AND_TROUBLESHOOTING.zh-CN.md](NFC_SMARTCARD_OPERATION_AND_TROUBLESHOOTING.zh-CN.md) |
 | 扫码慢、对焦、高密度码 / 圆点码排障 | [QR_CAMERA_TROUBLESHOOTING.zh-CN.md](QR_CAMERA_TROUBLESHOOTING.zh-CN.md) |
 | 查找菜单入口 | [功能菜单逐项索引.zh-CN.md](功能菜单逐项索引.zh-CN.md) |
+| 查看当前固件已做功能、待优化项与最终收尾清单 | [FIRMWARE_STATUS_AND_TODO.zh-CN.md](FIRMWARE_STATUS_AND_TODO.zh-CN.md) |
 | 自行编译 / 复现构建 / 判断能否商业发布 | [REPRODUCIBLE_BUILD.md](REPRODUCIBLE_BUILD.md) · [COMMERCIAL_RELEASE_GATE.md](COMMERCIAL_RELEASE_GATE.md) |
 
 ---
