@@ -1,6 +1,6 @@
 # 智能卡供电和 OTG 排障
 
-日期：2026-05-22
+日期：2026-12-14
 
 ACR39U-NF 读卡器在 ESP32-P4 上不稳定时，优先排查供电和 OTG 方向。不要一开始就判断驱动坏了。
 
@@ -34,7 +34,7 @@ ESP32-P4 USB OTG 口
 
 1. 换带供电 OTG 转接线，或换真正外接供电的 Hub。
 2. 确认读卡器在带电 OTG/Hub 下游，不在下载口。
-3. 先跑 `设备检查 -> 智能卡检测`。
+3. 先跑 `首页 -> 自检 -> 智能卡`。
 4. 看到 ATR 后再测 Satochip 状态。
 5. 状态成功后再测连接码。
 6. 连接码成功后再测签名。
@@ -53,7 +53,7 @@ ESP32-P4 USB OTG 口
 如果 SeedKeeper 重置返回 `9C20`，通常不是读卡器供电问题，也不是 CCID 驱动坏了。新版 SeedKeeper 不支持旧的 `B0 FF` 恢复出厂流程，应使用：
 
 ```text
-智能卡 -> SeedKeeper -> 重置 -> 错PIN一步 -> 错PUK一步
+首页 -> 智能卡 -> SeedKeeper -> 清空SeedKeeper -> 错PIN一步 -> 错PUK一步
 ```
 
 这个流程会消耗 PIN/PUK 重试次数并清空卡内秘密。只在空白卡或确认要清空的测试卡上执行；先确认已有离线备份和剩余次数，真实资产卡不要尝试。直到返回 `FF00`，才代表恢复为空白卡。详细步骤看 [Satochip / SeedKeeper 智能卡实测操作手册](SMARTCARD_SATOCHIP_SEEDKEEPER_OPERATION_GUIDE.zh-CN.md)。

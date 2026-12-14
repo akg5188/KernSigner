@@ -1,6 +1,6 @@
 # 刷机前检查
 
-日期：2026-12-12
+日期：2026-12-14
 
 目标：防止刷错板、刷错口、把 app-only 包当完整包、或者在未核对校验和时误刷旧固件。
 
@@ -9,7 +9,7 @@
 - 用户说“先不要出固件”时，不编译最终固件、不复制 bin、不刷机。
 - 用户确认要出固件后，才允许打包。
 - 用户确认要刷机后，才允许执行刷机命令。
-- 当前常规交付包里的 `kernsigner.bin` 是 app 分区升级固件，不是空白板完整 factory 包。
+- 当前 `v0.0.7` 发布产物中的 `kernsigner.bin` 是 app 分区升级固件（`0x20000`），不是空白板完整包；空白板或未知固件状态请使用 `kernsigner-full.bin`（`0x0`）或 4 个分段文件（`bootloader.bin` `0x2000`、`partition-table.bin` `0x8000`、`ota_data_initial.bin` `0xf000`、`kernsigner.bin` `0x20000`）。
 
 ## 刷机前逐项确认
 
@@ -37,13 +37,13 @@
 只升级 app：
 
 ```bash
-ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh appflash
+ESPPORT=/dev/ttyACM0 ESPBAUD=460800 tools/signer_delivery.sh appflash
 ```
 
 刷机并重新打包验收：
 
 ```bash
-JOBS=2 ESPPORT=/dev/ttyACM0 ESPBAUD=115200 tools/signer_delivery.sh shipflash
+JOBS=2 ESPPORT=/dev/ttyACM0 ESPBAUD=460800 tools/signer_delivery.sh shipflash
 ```
 
 生产门禁检查：

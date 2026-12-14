@@ -1,6 +1,6 @@
 # KernSigner PIN 与安全操作指南
 
-日期：2026-05-21
+日期：2026-12-14
 
 这份文档给第一次使用 KernSigner 的人看。目标只有一个：看到屏幕上的 PIN 输入框时，知道应该输入哪个 PIN、输错会怎样、什么时候应该停下来。
 
@@ -179,14 +179,14 @@ Web3 扫码签名时，如果你选择 `助记词` 作为签名来源，页面�
 |---|---|---|
 | `连接钱包 -> Web3 -> 智能卡` | 智能卡 PIN | 生成 Satochip Web3 连接二维码 |
 | `扫码签名 -> Web3 请求 -> 智能卡` | 智能卡 PIN | 用 Satochip 对 Web3 请求签名 |
-| `智能卡工具 -> Satochip -> 地址` | 智能卡 PIN | 按路径读取地址 |
-| `智能卡工具 -> Satochip -> BTC公钥` | 智能卡 PIN | 读取 xpub/ypub/zpub/tpub/upub/vpub |
-| `智能卡工具 -> Satochip -> 维护` | 智能卡 PIN 或 PUK | 高风险维护，见下文 |
-| `智能卡工具 -> SeedKeeper` 下需要卡授权的页面 | 智能卡 PIN | SeedKeeper 卡片操作 |
+| `首页 -> 智能卡 -> Satochip -> 派生地址` | 智能卡 PIN | 按路径读取地址 |
+| `首页 -> 智能卡 -> Satochip -> 公钥` | 智能卡 PIN | 读取 xpub/ypub/zpub/tpub/upub/vpub |
+| `首页 -> 智能卡 -> Satochip -> 维护` | 智能卡 PIN 或 PUK | 高风险维护，见下文 |
+| `首页 -> 智能卡 -> SeedKeeper` 下需要卡授权的页面 | 智能卡 PIN | SeedKeeper 卡片操作 |
 
 当前屏幕主菜单通常显示为 `首页 -> 智能卡`；旧文档或旧固件里可能写成 `智能卡工具`，指的是同一类智能卡入口。
 
-如果只是 `智能卡工具 -> Satochip -> 信息` 或读卡器检测，一般是读取状态，不要随便输入 PIN。先看页面有没有明确写 `智能卡 PIN`。
+如果只是 `首页 -> 智能卡 -> Satochip -> 信息` 或读卡器检测，一般是读取状态，不要随便输入 PIN。先看页面有没有明确写 `智能卡 PIN`。
 
 ## 智能卡 PIN 输错会怎样
 
@@ -221,13 +221,13 @@ PIN 剩余：PIN0=3 PUK0=5 PIN1=3 PUK1=5
 路径：
 
 ```text
-智能卡工具 -> Satochip -> 维护 -> 改PIN
+首页 -> 智能卡 -> Satochip -> 维护 -> 改PIN
 ```
 
 操作步骤：
 
 1. 插好读卡器和 Satochip 卡。
-2. 进入 `智能卡工具`。
+2. 进入 `智能卡`。
 3. 进入 `Satochip`。
 4. 进入 `维护`。
 5. 选择 `改PIN`。
@@ -242,7 +242,7 @@ PIN 剩余：PIN0=3 PUK0=5 PIN1=3 PUK1=5
 SeedKeeper 卡片的改 PIN 入口类似：
 
 ```text
-智能卡工具 -> SeedKeeper -> 改PIN
+首页 -> 智能卡 -> SeedKeeper -> 改PIN
 ```
 
 同样输入的是 SeedKeeper 卡片 PIN，不是开发板 PIN。
@@ -250,13 +250,13 @@ SeedKeeper 卡片的改 PIN 入口类似：
 新刷入或刚重置的 SeedKeeper 要先设置 PIN：
 
 ```text
-智能卡工具 -> SeedKeeper -> 设置PIN
+首页 -> 智能卡 -> SeedKeeper -> 设置PIN
 ```
 
-恢复出厂入口叫 `重置`：
+恢复出厂入口叫 `清空SeedKeeper`：
 
 ```text
-智能卡工具 -> SeedKeeper -> 重置
+首页 -> 智能卡 -> SeedKeeper -> 清空SeedKeeper
 ```
 
 **`重置` 会清空卡内所有秘密，并回到未初始化状态。只有确认已经有纸质或其他离线备份、并且这就是要清空的测试卡时才继续。**
@@ -270,7 +270,7 @@ PUK 是智能卡 PIN 锁定后的救援码，不是普通 PIN。
 路径：
 
 ```text
-智能卡工具 -> Satochip -> 维护 -> 解锁
+首页 -> 智能卡 -> Satochip -> 维护 -> 解锁
 ```
 
 当前解锁流程用于 PIN0：

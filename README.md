@@ -308,7 +308,7 @@ git submodule update --init --recursive
 
 ## Build Firmware
 
-要复现当前最新的 **2026-12-12** 固件（`d78def7`）或 **2026-10-03** 历史验证固件（`1b4bd14f`），请使用[首页的固定版本复现脚本](#给-ai-编译出与当前开发板相同的固件)；以下命令只编译当前工作区代码，不保证与已发布镜像字节一致。Build the current `wave_43` source with its matching `sdkconfig.defaults.wave_43` file:
+要复现当前最新的 **2026-12-14 `v0.0.7`** 固件（`63d504e`）或 **2026-10-03** 历史验证固件（`1b4bd14f`），请使用[首页的固定版本复现脚本](#给-ai-编译出与当前开发板相同的固件)；以下命令只编译当前工作区代码，不保证与已发布镜像字节一致。Build the current `wave_43` source with its matching `sdkconfig.defaults.wave_43` file:
 
 ```bash
 . ~/esp/esp-idf-v5.5.4/export.sh
@@ -393,18 +393,16 @@ tools/signer_delivery.sh prodcheck
 
 Pre-release firmware, when published, is for testing. Do not use pre-release builds for real savings or commercial custody.
 
-Merged binary flashing:
+Merged binary flashing (`kernsigner-full.bin` from GitHub Releases or merged locally):
 
 ```bash
-esptool --chip esp32p4 --baud 460800 write-flash 0x0 \
-  firmware/wave_43_20261003/kernsigner-full.bin
+esptool --chip esp32p4 --baud 460800 write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m 0x0 kernsigner-full.bin
 ```
 
-To preserve NVS data, flash individual binaries instead:
+To preserve NVS data, flash individual binaries instead (using `v0.0.7` release assets or `build_wave_43_verified_windows/`):
 
 ```bash
-cd firmware/wave_43_20261003
-esptool --chip esp32p4 --baud 460800 write-flash \
+esptool --chip esp32p4 --baud 460800 write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m \
   0x2000 bootloader.bin \
   0x8000 partition-table.bin \
   0xf000 ota_data_initial.bin \
@@ -423,7 +421,8 @@ esptool --chip esp32p4 --baud 460800 write-flash \
 - [Full operation manual](docs/全功能操作总手册.zh-CN.md)
 - [Mnemonic creation and BIP39 verification](docs/MNEMONIC_CREATION_BIP39_VERIFY.zh-CN.md)
 - [Backup and recovery guide](docs/BACKUP_AND_RECOVERY_GUIDE.zh-CN.md)
-- [Build, flash, and debug guide](docs/BUILD_FLASH_DEBUG_GUIDE.zh-CN.md)
+- [Wave43 firmware flashing guide](docs/WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md)
+- [Reproducible build notes](docs/REPRODUCIBLE_BUILD.md)
 - [General troubleshooting](docs/TROUBLESHOOTING_GENERAL.zh-CN.md)
 - [Third-party notices](docs/THIRD_PARTY.md)
 - [Hardware overview and OTG notes](docs/HARDWARE_OVERVIEW_AND_OTG.md)

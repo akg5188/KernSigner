@@ -77,7 +77,8 @@ COM3
 把 `kernsigner.bin` 放到当前目录，然后执行：
 
 ```bash
-python -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x20000 kernsigner.bin
+python -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m 0x20000 kernsigner.bin
+```
 ```
 
 如果你的端口不是 `/dev/ttyACM0`，把命令里的端口换掉。
@@ -85,7 +86,8 @@ python -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 460800 --before default_rese
 Windows 示例：
 
 ```powershell
-python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x20000 kernsigner.bin
+python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m 0x20000 kernsigner.bin
+```
 ```
 
 刷完会自动复位。开机后看到 KernSigner 界面，就说明主固件刷进去了。
@@ -107,13 +109,15 @@ python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --afte
 解压完整包后，在这几个文件所在目录执行：
 
 ```bash
-python -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x2000 bootloader.bin 0x8000 partition-table.bin 0xf000 ota_data_initial.bin 0x20000 kernsigner.bin
+python -m esptool --chip esp32p4 -p /dev/ttyACM0 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m 0x2000 bootloader.bin 0x8000 partition-table.bin 0xf000 ota_data_initial.bin 0x20000 kernsigner.bin
+```
 ```
 
 Windows 只需要把端口换成自己的 COM 口：
 
 ```powershell
-python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x2000 bootloader.bin 0x8000 partition-table.bin 0xf000 ota_data_initial.bin 0x20000 kernsigner.bin
+python -m esptool --chip esp32p4 -p COM3 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 32MB --flash_freq 80m 0x2000 bootloader.bin 0x8000 partition-table.bin 0xf000 ota_data_initial.bin 0x20000 kernsigner.bin
+```
 ```
 
 不确定时，优先用“日常升级”方式，只刷 `kernsigner.bin`。
@@ -240,4 +244,5 @@ Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3
 - [NFC_SMARTCARD_OPERATION_AND_TROUBLESHOOTING.zh-CN.md](NFC_SMARTCARD_OPERATION_AND_TROUBLESHOOTING.zh-CN.md)
 - [WIRELESS_RADIO_OFF_EXTREME_GUIDE.zh-CN.md](WIRELESS_RADIO_OFF_EXTREME_GUIDE.zh-CN.md)
 - [FLASH_PRECHECK.md](FLASH_PRECHECK.md)
-- [BUILD_FLASH_DEBUG_GUIDE.zh-CN.md](BUILD_FLASH_DEBUG_GUIDE.zh-CN.md)
+- [REPRODUCIBLE_BUILD.md](REPRODUCIBLE_BUILD.md)
+- [TROUBLESHOOTING_GENERAL.zh-CN.md](TROUBLESHOOTING_GENERAL.zh-CN.md)

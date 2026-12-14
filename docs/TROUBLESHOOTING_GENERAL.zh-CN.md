@@ -1,6 +1,6 @@
 # 通用故障排查指南
 
-日期：2026-12-12
+日期：2026-12-14
 
 这份文档用于快速定位常见问题：屏幕、触摸、相机、二维码、PIN、助记词、构建、刷机、连接钱包和智能卡。
 
@@ -172,7 +172,7 @@ idf.py -B build_wave_43_fresh \
   build
 ```
 
-更完整说明看 [BUILD_FLASH_DEBUG_GUIDE.zh-CN.md](BUILD_FLASH_DEBUG_GUIDE.zh-CN.md)。
+刷机与复现构建说明看 [WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md](WAVE43_FIRMWARE_FLASHING_GUIDE.zh-CN.md) 与 [REPRODUCIBLE_BUILD.md](REPRODUCIBLE_BUILD.md)。
 
 ## 刷机后还是旧版本
 

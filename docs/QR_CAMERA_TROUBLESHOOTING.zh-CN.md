@@ -1,6 +1,6 @@
 # 扫码与摄像头排障手册
 
-日期：2026-12-12
+日期：2026-12-14
 
 这份文档是扫码问题的主入口。当前固件已集成 `zxing_qr`、`zbar_qr` 与 `k_quirc` 三引擎解码，并将 OV5647 默认采集调整为 `1280x960` binning（45fps）/ `RAW8 800x800`（50fps）及启用 ISP pipeline controller。以后遇到小尺寸高密度二维码、OKX 圆点动态码、TokenPocket/Bitget/MetaMask 等钱包动态码，或者要把这套能力复刻到其他摄像头，都先按这里查。
 
@@ -235,10 +235,9 @@ libcamera-vid -t 8000 -o qr_test.h264
 
 ```bash
 cd <repo-root>
-JOBS=2 tools/signer_delivery.sh build
-./scripts/test.sh
+./scripts/ci-checks.sh
 tools/signer_delivery.sh check
-(cd firmware/wave_43 && sha256sum -c SHA256SUMS.txt)
+(cd firmware/wave_43_20261003 && sha256sum -c SHA256SUMS.txt)
 components/zbar_qr/test/build/zbar_qr_test /tmp/okx_photo.png /tmp/okx_video_frames
 ```
 

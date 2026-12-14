@@ -1,6 +1,6 @@
 # Wi-Fi、蓝牙和无线连接极端关闭说明
 
-日期：2026-06-08
+日期：2026-12-14
 
 这份文档写 KernSigner 当前“不动硬件、不烧 eFuse、不启用 Secure Boot / Flash Encryption”前提下，怎样把 Wi-Fi、蓝牙等无线连接压到最极端的关闭状态。
 
@@ -130,7 +130,7 @@ ESP32-C6 wireless companion held disabled on GPIO54
 无线关闭不应该影响 NFC。PN5180 正常时应看到：
 
 ```text
-PN5180 ready on SPI1 SCK=52 MOSI=51 MISO=50 NSS=49 BUSY=31 RST=30 Hz=1000000
+PN5180 ready on SPI1 SCK=52 MOSI=51 MISO=50 NSS=49 BUSY=31 RST=30 Hz=4000000
 ```
 
 ### 3. 看构建保护

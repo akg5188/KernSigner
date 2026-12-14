@@ -1,6 +1,6 @@
 # PN5180 NFC 接线和使用说明
 
-日期：2026-06-08
+日期：2026-12-14
 
 这份文档写当前 KernSigner 真机已经跑通的 PN5180 NFC 接法。现在主固件所有智能卡流程都先使用 PN5180 读 Satochip / SeedKeeper 这类 ISO14443A CPU 智能卡，USB CCID 只在 PN5180 硬件不可用时备用，PN532 不再参与运行路径。
 
@@ -83,7 +83,7 @@ PN5180 是 NFC 前端，不是 Wi-Fi、蓝牙，也不是网络设备。它只�
 2. 打开串口日志，看是否出现 PN5180 初始化日志。
 3. 把手机贴到 PN5180 天线区域，手机应能感应到 NFC 场。
 4. 把 Satochip / SeedKeeper 智能卡贴到天线面。
-5. 进入 `设备检查 -> 智能卡检测` 或智能卡状态页面。
+5. 进入 `首页 -> 自检 -> 智能卡` 或智能卡状态页面。
 6. 看页面是否显示 `Active: NFC PN5180` 和卡片状态。
 7. 再测试 Satochip 状态、公钥、地址、签名或 SeedKeeper 列表。
 
@@ -91,7 +91,7 @@ PN5180 是 NFC 前端，不是 Wi-Fi、蓝牙，也不是网络设备。它只�
 
 ```text
 ESP32-C6 wireless companion held disabled on GPIO54
-PN5180 ready on SPI1 SCK=52 MOSI=51 MISO=50 NSS=49 BUSY=31 RST=30 Hz=1000000
+PN5180 ready on SPI1 SCK=52 MOSI=51 MISO=50 NSS=49 BUSY=31 RST=30 Hz=4000000
 ```
 
 读到 CPU 智能卡后，日志里会出现类似：
