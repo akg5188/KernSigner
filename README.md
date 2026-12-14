@@ -10,7 +10,16 @@
    - **Windows PowerShell：** `powershell -ExecutionPolicy Bypass -File scripts/rebuild_current_wave43.ps1`
    - **Linux / macOS：** `bash scripts/rebuild_current_wave43.sh`
 
-该脚本会自动在独立 worktree 中检出固定提交 `d78def75f20408db97c97a72b17e7d959ffd5e8b`（包含 `zxing_qr` 组件、最新相机/扫码参数及无 PMIC 关机保护），递归初始化子模块，并使用 `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.wave_43"` 重新编译，最后输出 4 个 `.bin` 镜像路径与 SHA256 校验值。
+该脚本会自动在独立 worktree 中检出 `v0.0.7` 固定提交 `63d504ebf3797b541a42f020fe8005ac73d72450`（2026-12-14，包含软件安全加固、PN5180 NFC 稳定性修复、EVM 交易校验、CN 字库与 ZXing/ZBar 扫码优化，且未锁 Flash/eFuse），递归初始化子模块，并使用 `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.wave_43"`（确保仓库根目录无残留 `sdkconfig`）重新编译，最后输出 4 个 `.bin` 镜像路径与 SHA256 校验值。
+
+已验证的 `v0.0.7`（`63d504e`）`COM12` 实刷产物清单（`flash_mode=dio`, `flash_size=32MB`, `flash_freq=80m`）：
+
+| 偏移 | 文件 | 大小（Bytes） | SHA256 |
+| --- | --- | --- | --- |
+| `0x2000` | `bootloader.bin` | `21296` | `aa4ce2a2fb3558922ffb28cb1163fa5cc92a94ff49ee75907de3990ef56d7ff3` |
+| `0x8000` | `partition-table.bin` | `3072` | `ffae80e86457d3e77257fcac07beca9bf81ed9830988eae41e7e8abb03a84c0e` |
+| `0xf000` | `ota_data_initial.bin` | `8192` | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
+| `0x20000` | `kernsigner.bin` | `4203728` | `aaa26a645e92c1e65d5386856b57ac889d3e978f960dd3b5e020bdf603b37ce` |
 
 > 如需复现早期 **2026-10-03** 历史校验固件（commit `1b4bd14f6e6701cfee884e95bf21176f9a500233`），请运行 `bash scripts/rebuild_verified_wave43.sh` 或直接使用 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md) 中的预编译文件。这是未经过生产审计的测试固件，不应用于真实资产。详细步骤见[复现记录](docs/REPRODUCIBLE_BUILD.md)。
 
@@ -36,7 +45,7 @@ This repository was largely assembled with AI assistance. It is still unfinished
 
 The current tree is a **test-funds validation build**, not an audited production wallet. It contains real wallet paths and Satochip/Web3 work, but production use with mainnet funds requires the security gates and real-device acceptance checks in `docs/` to pass.
 
-**最新 Wave43 测试固件（`v0.0.7`，2026-12-14）：**如需下载预编译测试版镜像与 `SHA256SUMS.txt`，请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases)；若需固定复现上一轮 `2026-12-12` 基线（commit `d78def7`），可使用 `scripts/rebuild_current_wave43.ps1` / `.sh`。仓库内早期快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经商业生产锁机与安全审计，请勿用于真实主网资产。
+**最新 Wave43 测试固件（`v0.0.7`，2026-12-14）：**如需下载预编译测试版镜像与 `SHA256SUMS.txt`，请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases)（`v0.0.7-20261214-wave43`）；若需固定复现该版本（commit `63d504e`），请直接运行 `scripts/rebuild_current_wave43.ps1` / `.sh`。仓库内早期快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经商业生产锁机与安全审计，请勿用于真实主网资产。
 
 ## 当前实测状态 / 首页必看
 
@@ -247,7 +256,7 @@ hardware/           3D printed case files, FreeCAD/OpenSCAD sources, and fit not
 
 ## Download Firmware / 直接下载固件
 
-- **Latest Wave43 test-only release (2026-12-12, commit `d78def7`)**: Download `kernsigner-full.bin` (`0x0`), `kernsigner.bin` (`0x20000`), segmented binaries, and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/akg5188/KernSigner/releases).
+- **Latest Wave43 test-only release (`v0.0.7`, 2026-12-14, commit `63d504e`)**: Download `kernsigner.bin` (`0x20000`), `bootloader.bin` (`0x2000`), `partition-table.bin` (`0x8000`), `ota_data_initial.bin` (`0xf000`), `flasher_args.json`, `SHA256SUMS.txt`, and `kernsigner-wave43-v0.0.7-20261214.zip` from [GitHub Releases](https://github.com/akg5188/KernSigner/releases).
 - **Previous verified snapshot in repo (2026-10-03, commit `1b4bd14f`)**: [firmware/wave_43_20261003/](firmware/wave_43_20261003/README.zh-CN.md) (`kernsigner-full.bin` at `0x0`, `kernsigner.bin` at `0x20000`, [SHA256SUMS.txt](firmware/wave_43_20261003/SHA256SUMS.txt)).
 - **Historical archive**: [firmware/wave_43/](firmware/wave_43/README.zh-CN.md) is kept for reference only and does not correspond to the current source tree.
 
