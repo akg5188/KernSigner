@@ -26,6 +26,7 @@
 #include "../../qr/parser.h"
 #include "../../qr/scanner.h"
 #include "../../qr/viewer.h"
+#include "../../smartcard/smartcard_async.h"
 #include "../../smartcard/smartcard_satochip.h"
 #include "../../ui/assets/icons_24.h"
 #include "../../ui/dialog.h"
@@ -43,6 +44,7 @@
 #include <cJSON.h>
 #include <esp_err.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
@@ -200,10 +202,6 @@ static bool web3_pin_input_active = false;
 #define WEB3_SATOCHIP_SIGN_TASK_PSRAM_STACK_SIZE 32768
 
 static lv_obj_t *web3_sign_progress_dialog;
-static lv_timer_t *web3_sign_poll_timer;
-static TaskHandle_t web3_sign_task_handle;
-static volatile bool web3_sign_task_done;
-static volatile bool web3_sign_task_with_caps;
 static esp_err_t web3_sign_task_err = ESP_OK;
 static char web3_sign_task_pin[80];
 static char web3_sign_task_path[96];
@@ -211,15 +209,17 @@ static uint8_t web3_sign_task_digest[32];
 static smartcard_satochip_signature_t web3_sign_task_sig;
 
 #define BTC_SATOCHIP_SIGN_TASK_STACK_SIZE 32768
-static lv_obj_t *btc_satochip_sign_progress_dialog;
-static lv_timer_t *btc_satochip_sign_poll_timer;
-static TaskHandle_t btc_satochip_sign_task_handle;
-static volatile bool btc_satochip_sign_task_done;
-static volatile bool btc_satochip_sign_task_with_caps;
 static esp_err_t btc_satochip_sign_task_err = ESP_OK;
 static char btc_satochip_sign_task_pin[80];
 static char btc_satochip_sign_task_detail[256];
 static size_t btc_satochip_signatures_added;
+
+#define SOFT_PSBT_SIGN_TASK_STACK_SIZE 16384
+static lv_timer_t *soft_psbt_sign_poll_timer;
+static TaskHandle_t soft_psbt_sign_task_handle;
+static volatile bool soft_psbt_sign_task_done;
+static volatile bool soft_psbt_sign_task_with_caps;
+static size_t soft_psbt_signatures_added;
 
 // Forward declarations
 static void back_button_cb(lv_event_t *e);
@@ -1923,10 +1923,9 @@ static output_type_t classify_output(size_t output_index,
 
 static void back_button_cb(lv_event_t *e) {
   (void)e;
-  if ((web3_sign_task_handle &&
-       !__atomic_load_n(&web3_sign_task_done, __ATOMIC_ACQUIRE)) ||
-      (btc_satochip_sign_task_handle &&
-       !__atomic_load_n(&btc_satochip_sign_task_done, __ATOMIC_ACQUIRE))) {
+  if (smartcard_async_is_busy() ||
+      (soft_psbt_sign_task_handle &&
+       !__atomic_load_n(&soft_psbt_sign_task_done, __ATOMIC_ACQUIRE))) {
     dialog_show_error(scan_tr("scan.signing_wait",
                               "Signing is in progress. Please wait."),
                       NULL, 1600);
@@ -3265,10 +3264,9 @@ static void web3_show_sign_result_qr(char *response_ur) {
   qr_viewer_page_show();
 }
 
-static void web3_sign_task(void *arg) {
-  (void)arg;
+static void web3_sign_work(void *user_data) {
+  (void)user_data;
   memset(&web3_sign_task_sig, 0, sizeof(web3_sign_task_sig));
-  const bool delete_with_caps = web3_sign_task_with_caps;
   ESP_LOGD(TAG, "WEB3_SIGN begin");
   web3_sign_task_err = smartcard_satochip_sign_evm_digest(
       web3_sign_task_pin, web3_sign_task_path, web3_sign_task_digest,
@@ -3277,20 +3275,9 @@ static void web3_sign_task(void *arg) {
            esp_err_to_name(web3_sign_task_err), web3_sign_task_sig.sw);
   secure_memzero(web3_sign_task_pin, sizeof(web3_sign_task_pin));
   secure_memzero(web3_sign_task_digest, sizeof(web3_sign_task_digest));
-  __atomic_store_n(&web3_sign_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
 static void web3_sign_finish_ui(void) {
-  if (web3_sign_progress_dialog) {
-    lv_obj_del(web3_sign_progress_dialog);
-    web3_sign_progress_dialog = NULL;
-  }
-
   if (web3_sign_task_err != ESP_OK) {
     char msg[384];
     snprintf(msg, sizeof(msg),
@@ -3346,17 +3333,33 @@ static void web3_sign_finish_ui(void) {
   web3_show_sign_result_qr(response_ur);
 }
 
-static void web3_sign_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&web3_sign_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (web3_sign_poll_timer) {
-    lv_timer_del(web3_sign_poll_timer);
-    web3_sign_poll_timer = NULL;
+static const char *scan_satochip_stage_text(smartcard_satochip_stage_t stage,
+                                            void *user_data) {
+  (void)user_data;
+  static char msg[192];
+  if (stage == SMARTCARD_SATOCHIP_STAGE_CARD_DETECTED) {
+    snprintf(msg, sizeof(msg), "%s\n%s",
+             scan_tr("sign.card_detected", "Card detected"),
+             scan_tr("sign.reading_card", "Reading card..."));
+    return msg;
   }
-  web3_sign_task_handle = NULL;
-  web3_sign_task_with_caps = false;
+  if (stage == SMARTCARD_SATOCHIP_STAGE_SIGNING) {
+    snprintf(msg, sizeof(msg), "%s\n%s",
+             scan_tr("sign.card_detected", "Card detected"),
+             scan_tr("scan.signing_wait",
+                     "Signing is in progress. Please wait."));
+    return msg;
+  }
+  return NULL;
+}
+
+static void web3_sign_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled) {
+    secure_memzero(&web3_sign_task_sig, sizeof(web3_sign_task_sig));
+    web3_resume_current_step();
+    return;
+  }
   web3_sign_finish_ui();
 }
 
@@ -3374,7 +3377,7 @@ static void web3_pin_ready_cb(lv_event_t *event) {
   snprintf(pin_copy, sizeof(pin_copy), "%s", pin_text);
   web3_pin_input_cleanup();
 
-  if (web3_sign_task_handle) {
+  if (smartcard_async_is_busy()) {
     secure_memzero(pin_copy, sizeof(pin_copy));
     dialog_show_error(scan_tr("sign.card_busy", "Smartcard busy"), NULL,
                       1600);
@@ -3401,53 +3404,28 @@ static void web3_pin_ready_cb(lv_event_t *event) {
     return;
   }
   memset(&web3_sign_task_sig, 0, sizeof(web3_sign_task_sig));
-  __atomic_store_n(&web3_sign_task_done, false, __ATOMIC_RELEASE);
-  web3_sign_task_with_caps = false;
   web3_sign_task_err = ESP_ERR_INVALID_STATE;
 
-  ESP_LOGD(TAG,
-           "Creating Satochip sign task; internal=%u min_internal=%u spiram=%u",
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-  web3_sign_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      web3_sign_task, "satochip_sign",
-      WEB3_SATOCHIP_SIGN_TASK_PSRAM_STACK_SIZE, NULL, 4,
-      &web3_sign_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    ESP_LOGW(TAG,
-             "Satochip sign task PSRAM stack failed; internal=%u min_internal=%u spiram=%u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    web3_sign_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        web3_sign_task, "satochip_sign", WEB3_SATOCHIP_SIGN_TASK_STACK_SIZE,
-        NULL, 4, &web3_sign_task_handle, 1);
-  }
-  if (ok != pdPASS) {
-    ESP_LOGE(TAG,
-             "Satochip sign task create failed; internal=%u min_internal=%u spiram=%u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "satochip_sign",
+      .psram_stack_size = WEB3_SATOCHIP_SIGN_TASK_PSRAM_STACK_SIZE,
+      .internal_stack_size = WEB3_SATOCHIP_SIGN_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = scan_tr("scan.smartcard_signing", "Smartcard signing"),
+      .initial_message = scan_tr("sign.connect_satochip", "Connect Satochip"),
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = scan_tr("scan.card_sign_task_start_failed",
+                                      "Smartcard signing task failed to start"),
+      .work_fn = web3_sign_work,
+      .done_fn = web3_sign_done,
+      .stage_text_fn = scan_satochip_stage_text,
+      .user_data = NULL,
+  };
+  if (!smartcard_async_start(&async_cfg)) {
     secure_memzero(web3_sign_task_pin, sizeof(web3_sign_task_pin));
     secure_memzero(web3_sign_task_digest, sizeof(web3_sign_task_digest));
-    web3_sign_task_handle = NULL;
-    web3_sign_task_with_caps = false;
-    dialog_show_error(scan_tr("scan.card_sign_task_start_failed",
-                              "Smartcard signing task failed to start"),
-                      return_callback, 0);
     web3_request_clear(&pending_web3_request);
-    return;
   }
-
-  web3_sign_progress_dialog = dialog_show_progress(
-      scan_tr("scan.smartcard_signing", "Smartcard signing"),
-      scan_tr("sign.signing", "Signing"), DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-  web3_sign_poll_timer = lv_timer_create(web3_sign_poll_cb, 20, NULL);
 }
 
 static void web3_show_pin_input(const web3_sign_request_t *req) {
@@ -5302,9 +5280,54 @@ static void deferred_sign_cb(lv_timer_t *timer) {
     return;
   }
 
+  int64_t sign_start_us = esp_timer_get_time();
   size_t signatures_added = psbt_sign(current_psbt, is_testnet);
+  ESP_LOGI(TAG, "PSBT software sign completed: %zu sig(s) in %.1f ms",
+           signatures_added,
+           (esp_timer_get_time() - sign_start_us) / 1000.0);
 
   if (signatures_added == 0) {
+    dismiss_sign_progress();
+    dialog_show_error(scan_tr("sign.signature_failed",
+                              "Transaction signing failed"),
+                      NULL, 2000);
+    return;
+  }
+
+  show_signed_psbt_qr_after_sign();
+}
+
+static void soft_psbt_sign_task(void *arg) {
+  (void)arg;
+  const bool delete_with_caps = soft_psbt_sign_task_with_caps;
+  int64_t sign_start_us = esp_timer_get_time();
+
+  soft_psbt_signatures_added = psbt_sign(current_psbt, is_testnet);
+  ESP_LOGI(TAG, "PSBT software sign (async) completed: %zu sig(s) in %.1f ms",
+           soft_psbt_signatures_added,
+           (esp_timer_get_time() - sign_start_us) / 1000.0);
+
+  __atomic_store_n(&soft_psbt_sign_task_done, true, __ATOMIC_RELEASE);
+  if (delete_with_caps) {
+    vTaskDeleteWithCaps(NULL);
+    return;
+  }
+  vTaskDelete(NULL);
+}
+
+static void soft_psbt_sign_poll_cb(lv_timer_t *timer) {
+  (void)timer;
+  if (!__atomic_load_n(&soft_psbt_sign_task_done, __ATOMIC_ACQUIRE))
+    return;
+
+  if (soft_psbt_sign_poll_timer) {
+    lv_timer_del(soft_psbt_sign_poll_timer);
+    soft_psbt_sign_poll_timer = NULL;
+  }
+  soft_psbt_sign_task_handle = NULL;
+  soft_psbt_sign_task_with_caps = false;
+
+  if (soft_psbt_signatures_added == 0) {
     dismiss_sign_progress();
     dialog_show_error(scan_tr("sign.signature_failed",
                               "Transaction signing failed"),
@@ -5323,12 +5346,41 @@ static void start_psbt_sign_after_pin(void) {
     return;
   }
 
-  // defer the work to a one-shot timer so LVGL gets to render it first.
+  if (soft_psbt_sign_task_handle &&
+      !__atomic_load_n(&soft_psbt_sign_task_done, __ATOMIC_ACQUIRE)) {
+    return;
+  }
+
+  soft_psbt_signatures_added = 0;
+  __atomic_store_n(&soft_psbt_sign_task_done, false, __ATOMIC_RELEASE);
+  soft_psbt_sign_task_with_caps = false;
+
   sign_progress_dialog = dialog_show_progress(
       scan_tr("sign.sign", "Sign"),
       scan_tr("dialog.processing", "Processing..."), DIALOG_STYLE_OVERLAY);
-  lv_timer_t *t = lv_timer_create(deferred_sign_cb, 50, NULL);
-  lv_timer_set_repeat_count(t, 1);
+  lv_refr_now(NULL);
+
+  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
+      soft_psbt_sign_task, "soft_psbt_sign", SOFT_PSBT_SIGN_TASK_STACK_SIZE,
+      NULL, 4, &soft_psbt_sign_task_handle, 1,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  soft_psbt_sign_task_with_caps = (ok == pdPASS);
+  if (ok != pdPASS) {
+    soft_psbt_sign_task_with_caps = false;
+    ok = xTaskCreatePinnedToCore(soft_psbt_sign_task, "soft_psbt_sign",
+                               SOFT_PSBT_SIGN_TASK_STACK_SIZE, NULL, 4,
+                               &soft_psbt_sign_task_handle, 1);
+  }
+  if (ok != pdPASS) {
+    soft_psbt_sign_task_handle = NULL;
+    soft_psbt_sign_task_with_caps = false;
+    lv_timer_t *t = lv_timer_create(deferred_sign_cb, 50, NULL);
+    lv_timer_set_repeat_count(t, 1);
+    return;
+  }
+
+  soft_psbt_sign_poll_timer =
+      lv_timer_create(soft_psbt_sign_poll_cb, 20, NULL);
 }
 
 static void btc_satochip_pin_input_cleanup(void) {
@@ -5339,9 +5391,8 @@ static void btc_satochip_pin_input_cleanup(void) {
   }
 }
 
-static void btc_satochip_sign_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = btc_satochip_sign_task_with_caps;
+static void btc_satochip_sign_work(void *user_data) {
+  (void)user_data;
   btc_satochip_sign_task_err = ESP_ERR_INVALID_STATE;
   btc_satochip_signatures_added = 0;
   btc_satochip_sign_task_detail[0] = '\0';
@@ -5354,20 +5405,9 @@ static void btc_satochip_sign_task(void *arg) {
 
   secure_memzero(btc_satochip_sign_task_pin,
                  sizeof(btc_satochip_sign_task_pin));
-  __atomic_store_n(&btc_satochip_sign_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
 static void btc_satochip_sign_finish_ui(void) {
-  if (btc_satochip_sign_progress_dialog) {
-    lv_obj_del(btc_satochip_sign_progress_dialog);
-    btc_satochip_sign_progress_dialog = NULL;
-  }
-
   if (btc_satochip_sign_task_err != ESP_OK ||
       btc_satochip_signatures_added == 0) {
     char msg[384];
@@ -5385,17 +5425,12 @@ static void btc_satochip_sign_finish_ui(void) {
   show_signed_psbt_qr_after_sign();
 }
 
-static void btc_satochip_sign_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&btc_satochip_sign_task_done, __ATOMIC_ACQUIRE))
+static void btc_satochip_sign_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled) {
+    show_scanned_sign_payload();
     return;
-
-  if (btc_satochip_sign_poll_timer) {
-    lv_timer_del(btc_satochip_sign_poll_timer);
-    btc_satochip_sign_poll_timer = NULL;
   }
-  btc_satochip_sign_task_handle = NULL;
-  btc_satochip_sign_task_with_caps = false;
   btc_satochip_sign_finish_ui();
 }
 
@@ -5417,43 +5452,26 @@ static void start_psbt_satochip_sign(const char *pin_text) {
   btc_satochip_sign_task_detail[0] = '\0';
   btc_satochip_signatures_added = 0;
   btc_satochip_sign_task_err = ESP_ERR_INVALID_STATE;
-  __atomic_store_n(&btc_satochip_sign_task_done, false, __ATOMIC_RELEASE);
-  btc_satochip_sign_task_with_caps = false;
 
-  btc_satochip_sign_progress_dialog = dialog_show_progress(
-      scan_tr("scan.smartcard_signing", "Smartcard signing"),
-      scan_tr("sign.signing", "Signing"), DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      btc_satochip_sign_task, "btc_card_sign",
-      BTC_SATOCHIP_SIGN_TASK_STACK_SIZE, NULL, 4,
-      &btc_satochip_sign_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  btc_satochip_sign_task_with_caps = (ok == pdPASS);
-  if (ok != pdPASS) {
-    btc_satochip_sign_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        btc_satochip_sign_task, "btc_card_sign",
-        BTC_SATOCHIP_SIGN_TASK_STACK_SIZE, NULL, 4,
-        &btc_satochip_sign_task_handle, 1);
-  }
-  if (ok != pdPASS) {
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "btc_card_sign",
+      .psram_stack_size = BTC_SATOCHIP_SIGN_TASK_STACK_SIZE,
+      .internal_stack_size = BTC_SATOCHIP_SIGN_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = scan_tr("scan.smartcard_signing", "Smartcard signing"),
+      .initial_message = scan_tr("sign.connect_satochip", "Connect Satochip"),
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = scan_tr("scan.card_sign_task_start_failed",
+                                      "Smartcard signing task failed to start"),
+      .work_fn = btc_satochip_sign_work,
+      .done_fn = btc_satochip_sign_done,
+      .stage_text_fn = scan_satochip_stage_text,
+      .user_data = NULL,
+  };
+  if (!smartcard_async_start(&async_cfg)) {
     secure_memzero(btc_satochip_sign_task_pin,
                    sizeof(btc_satochip_sign_task_pin));
-    btc_satochip_sign_task_handle = NULL;
-    btc_satochip_sign_task_with_caps = false;
-    if (btc_satochip_sign_progress_dialog) {
-      lv_obj_del(btc_satochip_sign_progress_dialog);
-      btc_satochip_sign_progress_dialog = NULL;
-    }
-    dialog_show_error(scan_tr("scan.card_sign_task_start_failed",
-                              "Smartcard signing task failed to start"),
-                      show_scanned_sign_payload, 0);
-    return;
   }
-
-  btc_satochip_sign_poll_timer =
-      lv_timer_create(btc_satochip_sign_poll_cb, 20, NULL);
 }
 
 static void btc_satochip_pin_ready_cb(lv_event_t *e) {
@@ -5963,35 +5981,24 @@ void scan_page_destroy(void) {
     return;
   }
 
-  if (web3_sign_task_handle &&
-      !__atomic_load_n(&web3_sign_task_done, __ATOMIC_ACQUIRE)) {
-    ESP_LOGW(TAG, "Scan page destroy deferred while Web3 sign task is running");
+  if (smartcard_async_is_busy()) {
+    ESP_LOGW(TAG, "Scan page destroy deferred while smartcard task is running");
     return;
   }
-  if (btc_satochip_sign_task_handle &&
-      !__atomic_load_n(&btc_satochip_sign_task_done, __ATOMIC_ACQUIRE)) {
+  if (soft_psbt_sign_task_handle &&
+      !__atomic_load_n(&soft_psbt_sign_task_done, __ATOMIC_ACQUIRE)) {
     ESP_LOGW(TAG,
-             "Scan page destroy deferred while BTC smartcard sign task is running");
+             "Scan page destroy deferred while software PSBT sign task is running");
     return;
   }
-  if (web3_sign_poll_timer) {
-    lv_timer_del(web3_sign_poll_timer);
-    web3_sign_poll_timer = NULL;
+  if (soft_psbt_sign_poll_timer) {
+    lv_timer_del(soft_psbt_sign_poll_timer);
+    soft_psbt_sign_poll_timer = NULL;
   }
-  if (btc_satochip_sign_poll_timer) {
-    lv_timer_del(btc_satochip_sign_poll_timer);
-    btc_satochip_sign_poll_timer = NULL;
-  }
-  web3_sign_task_handle = NULL;
-  web3_sign_task_with_caps = false;
-  btc_satochip_sign_task_handle = NULL;
-  btc_satochip_sign_task_with_caps = false;
+  soft_psbt_sign_task_handle = NULL;
+  soft_psbt_sign_task_with_caps = false;
 
   dismiss_sign_progress();
-  if (btc_satochip_sign_progress_dialog) {
-    lv_obj_del(btc_satochip_sign_progress_dialog);
-    btc_satochip_sign_progress_dialog = NULL;
-  }
   btc_satochip_pin_input_cleanup();
   web3_pin_input_cleanup();
   qr_scanner_page_destroy();

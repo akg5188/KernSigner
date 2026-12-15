@@ -1,6 +1,7 @@
 #include "smartcard_pn5180.h"
 
 #include "smartcard_ccid.h"
+#include "smartcard_transport.h"
 
 #ifdef SIMULATOR
 
@@ -45,6 +46,8 @@ void smartcard_pn5180_format_report(char *out, size_t out_len) {
     return;
   snprintf(out, out_len, "%s", s_report.detail);
 }
+
+void smartcard_pn5180_rf_off(void) {}
 
 #else
 
@@ -115,6 +118,8 @@ void smartcard_pn5180_format_report(char *out, size_t out_len) {
   snprintf(out, out_len, "%s", s_report.detail);
 }
 
+void smartcard_pn5180_rf_off(void) {}
+
 #else
 
 #ifndef CONFIG_KSIG_PN5180_SPI_HZ
@@ -166,6 +171,7 @@ static const char *TAG = "KSIG_PN5180";
 #define PN5180_EEPROM_VERSION_LEN 0x16
 
 #define PN5180_REG_SYSTEM_CONFIG 0x00
+#define PN5180_REG_IRQ_ENABLE 0x01
 #define PN5180_REG_IRQ_STATUS 0x02
 #define PN5180_REG_IRQ_CLEAR 0x03
 #define PN5180_REG_TRANSCEIVE_CONTROL 0x04
@@ -194,7 +200,11 @@ static const char *TAG = "KSIG_PN5180";
 #define PN5180_RF_STATUS_TX_RF_STATUS BIT(17)
 
 #define PN5180_RF_CONFIG_TX_ISO14443A_106 0x00
+#define PN5180_RF_CONFIG_TX_ISO14443A_212 0x01
+#define PN5180_RF_CONFIG_TX_ISO14443A_424 0x02
 #define PN5180_RF_CONFIG_RX_ISO14443A_106 0x80
+#define PN5180_RF_CONFIG_RX_ISO14443A_212 0x81
+#define PN5180_RF_CONFIG_RX_ISO14443A_424 0x82
 #define PN5180_RF_ON_DISABLE_COLLISION_AVOIDANCE BIT(0)
 
 #define ISO14443A_CMD_REQA 0x26
@@ -209,6 +219,7 @@ static const char *TAG = "KSIG_PN5180";
 #define ISO14443A_SAK_ISO_DEP BIT(5)
 #define ISO14443A_CMD_RATS 0xE0
 #define ISO14443A_RATS_FSDI_256 0x80
+#define ISO14443A_CMD_PPS 0xD0
 
 #define ISO14443_4_I_BLOCK_BASE 0x02
 #define ISO14443_4_I_BLOCK_MASK 0xC0
@@ -245,6 +256,10 @@ typedef enum {
 } pn5180_frame_mode_t;
 
 static SemaphoreHandle_t s_lock;
+#if CONFIG_KSIG_PN5180_PIN_IRQ >= 0
+static SemaphoreHandle_t s_irq_sem;
+static bool s_irq_isr_installed;
+#endif
 static spi_device_handle_t s_pn5180;
 static bool s_spi_bus_ready;
 static bool s_own_spi_bus;
@@ -374,6 +389,19 @@ static esp_err_t wait_busy_low(uint32_t timeout_ms) {
   return wait_busy_level(0, timeout_ms * 1000U);
 }
 
+#if CONFIG_KSIG_PN5180_PIN_IRQ >= 0
+static void IRAM_ATTR pn5180_irq_isr(void *arg) {
+  (void)arg;
+  BaseType_t hp_task_woken = pdFALSE;
+  if (s_irq_sem) {
+    xSemaphoreGiveFromISR(s_irq_sem, &hp_task_woken);
+  }
+  if (hp_task_woken == pdTRUE) {
+    portYIELD_FROM_ISR();
+  }
+}
+#endif
+
 static esp_err_t gpio_init_locked(void) {
   gpio_config_t input_cfg = {
       .pin_bit_mask = BIT64(CONFIG_KSIG_PN5180_PIN_BUSY),
@@ -382,10 +410,34 @@ static esp_err_t gpio_init_locked(void) {
       .pull_down_en = GPIO_PULLDOWN_DISABLE,
       .intr_type = GPIO_INTR_DISABLE,
   };
+  ESP_RETURN_ON_ERROR(gpio_config(&input_cfg), TAG, "PN5180 busy GPIO init");
+
 #if CONFIG_KSIG_PN5180_PIN_IRQ >= 0
-  input_cfg.pin_bit_mask |= BIT64(CONFIG_KSIG_PN5180_PIN_IRQ);
+  if (!s_irq_sem) {
+    s_irq_sem = xSemaphoreCreateBinary();
+    if (!s_irq_sem)
+      return ESP_ERR_NO_MEM;
+  }
+  gpio_config_t irq_cfg = {
+      .pin_bit_mask = BIT64(CONFIG_KSIG_PN5180_PIN_IRQ),
+      .mode = GPIO_MODE_INPUT,
+      .pull_up_en = GPIO_PULLUP_DISABLE,
+      .pull_down_en = GPIO_PULLDOWN_DISABLE,
+      .intr_type = GPIO_INTR_POSEDGE,
+  };
+  ESP_RETURN_ON_ERROR(gpio_config(&irq_cfg), TAG, "PN5180 IRQ GPIO init");
+  if (!s_irq_isr_installed) {
+    esp_err_t isr_err = gpio_install_isr_service(0);
+    if (isr_err == ESP_OK || isr_err == ESP_ERR_INVALID_STATE) {
+      ESP_RETURN_ON_ERROR(
+          gpio_isr_handler_add(CONFIG_KSIG_PN5180_PIN_IRQ, pn5180_irq_isr, NULL),
+          TAG, "PN5180 IRQ ISR add");
+      s_irq_isr_installed = true;
+    } else {
+      return isr_err;
+    }
+  }
 #endif
-  ESP_RETURN_ON_ERROR(gpio_config(&input_cfg), TAG, "PN5180 input GPIO init");
 
   gpio_config_t rst_cfg = {
       .pin_bit_mask = BIT64(CONFIG_KSIG_PN5180_PIN_RST),
@@ -563,11 +615,14 @@ static esp_err_t clear_irqs_locked(void) {
   return write_register_locked(PN5180_REG_IRQ_CLEAR, PN5180_IRQ_ALL_STATUS);
 }
 
-static esp_err_t load_rf_config_locked(void) {
-  uint8_t cmd[] = {PN5180_CMD_LOAD_RF_CONFIG,
-                   PN5180_RF_CONFIG_TX_ISO14443A_106,
-                   PN5180_RF_CONFIG_RX_ISO14443A_106};
+static esp_err_t load_rf_config_rate_locked(uint8_t tx_cfg, uint8_t rx_cfg) {
+  uint8_t cmd[] = {PN5180_CMD_LOAD_RF_CONFIG, tx_cfg, rx_cfg};
   return spi_write_no_response_locked(cmd, sizeof(cmd));
+}
+
+static esp_err_t load_rf_config_locked(void) {
+  return load_rf_config_rate_locked(PN5180_RF_CONFIG_TX_ISO14443A_106,
+                                    PN5180_RF_CONFIG_RX_ISO14443A_106);
 }
 
 static esp_err_t rf_on_locked(void) {
@@ -585,8 +640,8 @@ static esp_err_t wait_rf_field_on_locked(void) {
   uint32_t rf_status = 0;
   uint32_t irq_status = 0;
 
-  for (int i = 0; i < 10; i++) {
-    vTaskDelay(pdMS_TO_TICKS(i == 0 ? 5 : 20));
+  for (int i = 0; i < 16; i++) {
+    vTaskDelay(pdMS_TO_TICKS(i == 0 ? 2 : 5));
     ESP_RETURN_ON_ERROR(read_register_locked(PN5180_REG_RF_STATUS, &rf_status),
                         TAG, "Read RF_STATUS");
     ESP_RETURN_ON_ERROR(
@@ -619,6 +674,7 @@ static esp_err_t restart_rf_field_locked(void) {
   vTaskDelay(pdMS_TO_TICKS(5));
   ESP_RETURN_ON_ERROR(clear_irqs_locked(), TAG,
                       "Clear IRQs before RF restart");
+  ESP_RETURN_ON_ERROR(load_rf_config_locked(), TAG, "Reset RF 106 kbps");
   ESP_RETURN_ON_ERROR(rf_on_locked(), TAG, "RF_ON restart");
   s_next_poll_uses_wupa = true;
   return wait_rf_field_on_locked();
@@ -714,6 +770,15 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
   *out_len = 0;
 
   ESP_RETURN_ON_ERROR(clear_irqs_locked(), TAG, "Clear IRQs before frame");
+#if CONFIG_KSIG_PN5180_PIN_IRQ >= 0
+  if (s_irq_sem) {
+    (void)xSemaphoreTake(s_irq_sem, 0);
+  }
+  ESP_RETURN_ON_ERROR(
+      write_register_locked(PN5180_REG_IRQ_ENABLE,
+                            PN5180_IRQ_RX | PN5180_IRQ_GENERAL_ERROR),
+      TAG, "Enable RX IRQ");
+#endif
   ESP_RETURN_ON_ERROR(set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE),
                       TAG, "Idle before frame");
   ESP_RETURN_ON_ERROR(
@@ -726,8 +791,8 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
   ESP_RETURN_ON_ERROR(send_data_locked(tx, tx_len, valid_last_bits), TAG,
                       "SEND_DATA frame");
 
-  const TickType_t start = xTaskGetTickCount();
-  const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+  const int64_t start_us = esp_timer_get_time();
+  const int64_t timeout_us = (int64_t)timeout_ms * 1000LL;
   uint32_t irq_status = 0;
   uint32_t rx_status = 0;
   size_t rx_len = 0;
@@ -735,6 +800,17 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
 
   esp_rom_delay_us(200);
   do {
+#if CONFIG_KSIG_PN5180_PIN_IRQ >= 0
+    if (s_irq_sem && gpio_get_level(CONFIG_KSIG_PN5180_PIN_IRQ) == 0) {
+      int64_t rem_us = timeout_us - (esp_timer_get_time() - start_us);
+      if (rem_us > 0) {
+        TickType_t wait_ticks = pdMS_TO_TICKS((uint32_t)((rem_us + 999) / 1000));
+        if (wait_ticks < 1)
+          wait_ticks = 1;
+        (void)xSemaphoreTake(s_irq_sem, wait_ticks);
+      }
+    }
+#endif
     ESP_RETURN_ON_ERROR(read_register_locked(PN5180_REG_IRQ_STATUS,
                                              &irq_status),
                         TAG, "Read IRQ_STATUS");
@@ -751,8 +827,17 @@ static esp_err_t transceive_frame_locked(const uint8_t *tx, size_t tx_len,
       }
       (void)clear_irqs_locked();
     }
-    vTaskDelay(pdMS_TO_TICKS(1));
-  } while ((xTaskGetTickCount() - start) <= timeout);
+    int64_t elapsed_us = esp_timer_get_time() - start_us;
+    if (elapsed_us > timeout_us)
+      break;
+#if CONFIG_KSIG_PN5180_PIN_IRQ < 0
+    if (elapsed_us < 4000) {
+      esp_rom_delay_us(80);
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    }
+#endif
+  } while (true);
 
   ESP_RETURN_ON_ERROR(set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE),
                       TAG, "Idle after frame");
@@ -872,12 +957,64 @@ static esp_err_t iso14443_4_rats_locked(iso14443a_card_t *card) {
   return ESP_OK;
 }
 
+static uint32_t iso14443_4_pps_locked(const iso14443a_card_t *card) {
+  if (!card || card->ats_len < 3)
+    return 106;
+  const uint8_t t0 = card->ats[1];
+  if ((t0 & 0x10U) == 0)
+    return 106; /* TA(1) absent */
+
+  const uint8_t ta1 = card->ats[2];
+  uint8_t d_code = 0;
+  uint32_t kbps = 106;
+  uint8_t tx_cfg = PN5180_RF_CONFIG_TX_ISO14443A_106;
+  uint8_t rx_cfg = PN5180_RF_CONFIG_RX_ISO14443A_106;
+
+  /* Pick highest symmetric rate supported by both DS (bits 6..4) and DR (bits 2..0) */
+  if ((ta1 & 0x20U) && (ta1 & 0x02U)) {
+    d_code = 0x02U; /* 424 kbps */
+    kbps = 424;
+    tx_cfg = PN5180_RF_CONFIG_TX_ISO14443A_424;
+    rx_cfg = PN5180_RF_CONFIG_RX_ISO14443A_424;
+  } else if ((ta1 & 0x10U) && (ta1 & 0x01U)) {
+    d_code = 0x01U; /* 212 kbps */
+    kbps = 212;
+    tx_cfg = PN5180_RF_CONFIG_TX_ISO14443A_212;
+    rx_cfg = PN5180_RF_CONFIG_RX_ISO14443A_212;
+  } else {
+    return 106;
+  }
+
+  uint8_t pps[] = {ISO14443A_CMD_PPS, 0x11U, (uint8_t)((d_code << 2) | d_code)};
+  uint8_t rsp[8] = {0};
+  size_t rsp_len = 0;
+  if (config_typea_crc_frame_locked() != ESP_OK)
+    return 106;
+  if (transceive_frame_locked(pps, sizeof(pps), 0, rsp, sizeof(rsp), &rsp_len,
+                              100) != ESP_OK ||
+      rsp_len != 1 || rsp[0] != ISO14443A_CMD_PPS) {
+    ESP_LOGD(TAG, "PPS to %" PRIu32 " kbps declined, staying at 106 kbps",
+             kbps);
+    return 106;
+  }
+
+  if (load_rf_config_rate_locked(tx_cfg, rx_cfg) != ESP_OK ||
+      config_typea_crc_frame_locked() != ESP_OK) {
+    (void)load_rf_config_locked();
+    return 106;
+  }
+  s_frame_mode = PN5180_FRAME_MODE_UNKNOWN;
+  (void)config_typea_crc_frame_locked();
+  ESP_LOGI(TAG, "ISO14443-4 PPS negotiated %" PRIu32 " kbps", kbps);
+  return kbps;
+}
+
 static esp_err_t poll_short_frame_locked(uint8_t short_frame, uint8_t *rx,
                                          size_t rx_size, size_t *out_len) {
   ESP_RETURN_ON_ERROR(config_typea_short_frame_locked(), TAG,
                       "Configure short frame");
   return transceive_frame_locked(&short_frame, 1, 7, rx, rx_size, out_len,
-                                 30);
+                                 5);
 }
 
 static esp_err_t poll_target_once_locked(void) {
@@ -903,6 +1040,7 @@ static esp_err_t poll_target_once_locked(void) {
                       "ISO14443A UID/SAK read");
   ESP_RETURN_ON_ERROR(iso14443_4_rats_locked(&card), TAG,
                       "ISO14443-4 RATS");
+  const uint32_t active_kbps = iso14443_4_pps_locked(&card);
 
   clear_target_report();
   s_target_active = true;
@@ -919,8 +1057,8 @@ static esp_err_t poll_target_once_locked(void) {
 
   char uid_hex[SMARTCARD_PN5180_UID_MAX_LEN * 2 + 1] = {0};
   format_hex_compact(card.uid, card.uid_len, uid_hex, sizeof(uid_hex));
-  report_detail("PN5180 ISO14443A CPU card ready; UID=%s SAK=0x%02X.",
-                uid_hex, card.sak);
+  report_detail("PN5180 ISO14443A CPU card ready (%" PRIu32 " kbps); UID=%s SAK=0x%02X.",
+                active_kbps, uid_hex, card.sak);
   return ESP_OK;
 }
 
@@ -945,19 +1083,37 @@ static esp_err_t probe_target_locked(uint32_t timeout_ms) {
                       "RF restart before card probe");
 
   do {
+    if (smartcard_transport_is_cancelled()) {
+      clear_target_report();
+      (void)set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE);
+      (void)rf_off_locked();
+      s_report->field_on = false;
+      s_next_poll_uses_wupa = true;
+      report_detail("PN5180 probe cancelled.");
+      return ESP_ERR_INVALID_STATE;
+    }
+
     esp_err_t err = poll_target_once_locked();
     if (err == ESP_OK)
       return ESP_OK;
 
     last_err = err;
-    if (!probe_retryable_error(err))
+    if (!probe_retryable_error(err)) {
+      (void)set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE);
+      (void)rf_off_locked();
+      s_report->field_on = false;
       return err;
+    }
 
     if (err != ESP_ERR_NOT_FOUND)
       (void)restart_rf_field_locked();
-    vTaskDelay(pdMS_TO_TICKS(25));
+    vTaskDelay(pdMS_TO_TICKS(10));
   } while ((xTaskGetTickCount() - start) <= timeout_ticks);
 
+  (void)set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE);
+  (void)rf_off_locked();
+  s_report->field_on = false;
+  s_next_poll_uses_wupa = true;
   report_detail("PN5180 ready, but no ISO14443-4 NFC smartcard found.");
   return last_err == ESP_ERR_TIMEOUT ? ESP_ERR_NOT_FOUND : last_err;
 }
@@ -1255,13 +1411,32 @@ esp_err_t smartcard_pn5180_transmit_apdu(const uint8_t *apdu, size_t apdu_len,
                                      response_len, sw, timeout_ms);
   if (err != ESP_OK) {
     clear_target_report();
-    (void)restart_rf_field_locked();
+    (void)set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE);
+    (void)rf_off_locked();
+    s_report->field_on = false;
+    s_next_poll_uses_wupa = true;
     report_detail("PN5180 APDU exchange failed: %s.", esp_err_to_name(err));
   }
 
 done:
   give_lock();
   return err;
+}
+
+void smartcard_pn5180_rf_off(void) {
+  if (!s_started)
+    return;
+  if (take_lock() != ESP_OK)
+    return;
+  if (s_started) {
+    clear_target_report();
+    (void)set_system_command_locked(PN5180_SYSTEM_COMMAND_IDLE);
+    (void)rf_off_locked();
+    if (s_report)
+      s_report->field_on = false;
+    s_next_poll_uses_wupa = true;
+  }
+  give_lock();
 }
 
 void smartcard_pn5180_snapshot(smartcard_pn5180_report_t *out) {

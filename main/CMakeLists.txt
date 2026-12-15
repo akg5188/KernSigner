@@ -26,6 +26,7 @@ set(SOURCES
     "qr/parser.c"
     "qr/scanner.c"
     "qr/viewer.c"
+    "smartcard/smartcard_async.c"
     "smartcard/smartcard_ccid.c"
     "smartcard/smartcard_pn5180.c"
     "smartcard/smartcard_satochip.c"

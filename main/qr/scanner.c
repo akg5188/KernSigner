@@ -191,6 +191,9 @@ static volatile bool settings_active = false;
 
 // PPA does centered crop + downscale (1280x960 -> 640x640) in a single pass.
 static ppa_client_handle_t cam_ppa_client = NULL;
+static volatile bool ppa_preview_busy = false;
+static volatile bool ppa_preview_ready = false;
+static uint8_t *ppa_pending_buffer = NULL;
 
 static volatile int active_frame_operations = 0;
 static lv_timer_t *completion_timer = NULL;
@@ -201,13 +204,42 @@ typedef struct {
   volatile uint32_t camera_frames;
   volatile uint32_t decode_frames;
   volatile uint32_t qr_detections;
+  volatile uint32_t ppa_frames;
   volatile uint64_t total_decode_time_us;
   volatile uint64_t total_grayscale_time_us;
   volatile uint64_t total_quirc_time_us;
+  volatile uint64_t total_frame_cb_time_us;
+  volatile uint64_t total_ppa_time_us;
+  int64_t ppa_start_time_us;
   int64_t last_log_time;
 } qr_perf_metrics_t;
 
 static qr_perf_metrics_t perf_metrics = {0};
+#endif
+
+static bool IRAM_ATTR ppa_preview_trans_done_cb(ppa_client_handle_t ppa_client,
+                                                ppa_event_data_t *event_data,
+                                                void *user_data) {
+  (void)ppa_client;
+  (void)event_data;
+  (void)user_data;
+#ifdef QR_PERF_DEBUG
+  if (perf_metrics.ppa_start_time_us > 0) {
+    int64_t ppa_dt = esp_timer_get_time() - perf_metrics.ppa_start_time_us;
+    if (ppa_dt > 0) {
+      __atomic_add_fetch(&perf_metrics.total_ppa_time_us, (uint64_t)ppa_dt,
+                         __ATOMIC_RELAXED);
+      __atomic_add_fetch(&perf_metrics.ppa_frames, 1, __ATOMIC_RELAXED);
+    }
+    perf_metrics.ppa_start_time_us = 0;
+  }
+#endif
+  __atomic_store_n(&ppa_preview_ready, true, __ATOMIC_RELEASE);
+  __atomic_store_n(&ppa_preview_busy, false, __ATOMIC_RELEASE);
+  return false;
+}
+
+#ifdef QR_PERF_DEBUG
 static lv_obj_t *fps_label = NULL;
 #endif
 
@@ -306,11 +338,33 @@ static void log_perf_metrics(void) {
         1000.0f;
   }
 
+  float avg_frame_cb_ms = 0;
+  float avg_ppa_ms = 0;
+  if (perf_metrics.camera_frames > 0) {
+    avg_frame_cb_ms =
+        (perf_metrics.total_frame_cb_time_us / perf_metrics.camera_frames) /
+        1000.0f;
+  }
+  if (perf_metrics.ppa_frames > 0) {
+    avg_ppa_ms =
+        (perf_metrics.total_ppa_time_us / perf_metrics.ppa_frames) / 1000.0f;
+  }
+
+  uint32_t internal_free_kb =
+      (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) /
+                 1024U);
+  uint32_t internal_min_kb =
+      (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL |
+                                                 MALLOC_CAP_8BIT) /
+                 1024U);
+
   ESP_LOGI(TAG,
-           "PERF: cam=%.1f fps, decode/s=%.1f , successes/s=%.1f | "
-           "avg: total=%.1fms (gray=%.1fms, quirc=%.1fms)",
+           "PERF: cam=%.1f fps, decode/s=%.1f, successes/s=%.1f | "
+           "avg: total=%.1fms (gray=%.1fms, quirc=%.1fms) | "
+           "cb=%.2fms ppa=%.2fms int_sram=%" PRIu32 "/%" PRIu32 "KB",
            camera_fps, decode_fps, successes_per_sec, avg_decode_ms,
-           avg_grayscale_ms, avg_quirc_ms);
+           avg_grayscale_ms, avg_quirc_ms, avg_frame_cb_ms, avg_ppa_ms,
+           internal_free_kb, internal_min_kb);
 
   if (fps_label && bsp_display_lock(20)) {
     lv_label_set_text_fmt(fps_label, "Camera:%.0f Decode:%.0f", camera_fps,
@@ -321,9 +375,12 @@ static void log_perf_metrics(void) {
   perf_metrics.camera_frames = 0;
   perf_metrics.decode_frames = 0;
   perf_metrics.qr_detections = 0;
+  perf_metrics.ppa_frames = 0;
   perf_metrics.total_decode_time_us = 0;
   perf_metrics.total_grayscale_time_us = 0;
   perf_metrics.total_quirc_time_us = 0;
+  perf_metrics.total_frame_cb_time_us = 0;
+  perf_metrics.total_ppa_time_us = 0;
   perf_metrics.last_log_time = now;
 }
 #endif
@@ -691,7 +748,7 @@ static bool allocate_decode_buffer(void) {
       (decode_buffer_size + CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1) &
       ~(CONFIG_CACHE_L2_CACHE_LINE_SIZE - 1);
 
-  decode_buffer = allocate_buffer_with_fallback(decode_buffer_size);
+  decode_buffer = allocate_internal_buffer_with_fallback(decode_buffer_size);
   if (!decode_buffer) {
     ESP_LOGE(TAG, "Failed to allocate decode buffer");
     decode_buffer_size = 0;
@@ -1239,8 +1296,11 @@ static bool try_decode_grayscale_frame(const uint8_t *gray_buf, uint32_t width,
   bool zbar_dense = rescue_mode && qr_parser &&
                     qr_parser->format == FORMAT_NONE;
   bool zxing_try_harder = rescue_mode && (width <= CAMERA_DECODE_SIZE);
-  bool prefer_zbar = (qr_locked_engine == QR_ENGINE_ZBAR);
+  bool prefer_zbar = (qr_locked_engine == QR_ENGINE_ZBAR) ||
+                     (qr_locked_engine == QR_ENGINE_NONE &&
+                      ((frame_seq & 1U) == 0));
   bool run_zbar_fallback = rescue_mode || ((frame_seq & 3U) == 0);
+  bool run_zxing_fallback = rescue_mode || ((frame_seq & 3U) == 0);
 
   bool zbar_ok = false;
   bool zxing_ok = false;
@@ -1274,12 +1334,14 @@ static bool try_decode_grayscale_frame(const uint8_t *gray_buf, uint32_t width,
     }
     if (closing || destruction_in_progress || scan_completed)
       return false;
-    zxing_ok = process_zxing_result(gray_buf, width, height, zxing_try_harder,
-                                    rescue_mode, false);
-    if (zxing_ok) {
-      if (engine_out)
-        *engine_out = QR_ENGINE_ZXING;
-      return true;
+    if (qr_locked_engine == QR_ENGINE_ZBAR || run_zxing_fallback) {
+      zxing_ok = process_zxing_result(gray_buf, width, height, zxing_try_harder,
+                                      rescue_mode, false);
+      if (zxing_ok) {
+        if (engine_out)
+          *engine_out = QR_ENGINE_ZXING;
+        return true;
+      }
     }
   }
 
@@ -1784,6 +1846,7 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
   }
 
 #ifdef QR_PERF_DEBUG
+  int64_t cb_start_us = esp_timer_get_time();
   __atomic_add_fetch(&perf_metrics.camera_frames, 1, __ATOMIC_RELAXED);
 #endif
 
@@ -1872,6 +1935,23 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
     }
   }
 
+  // Commit any completed async PPA preview frame before starting the next one.
+  if (__atomic_load_n(&ppa_preview_ready, __ATOMIC_ACQUIRE) &&
+      !__atomic_load_n(&ppa_preview_busy, __ATOMIC_ACQUIRE) &&
+      ppa_pending_buffer && !closing && !destruction_in_progress) {
+    if (bsp_display_lock(5)) {
+      if (!closing && !destruction_in_progress && camera_img) {
+        current_display_buffer = ppa_pending_buffer;
+        img_refresh_dsc.data = ppa_pending_buffer;
+        lv_img_set_src(camera_img, &img_refresh_dsc);
+      }
+      __atomic_store_n(&ppa_preview_ready, false, __ATOMIC_RELEASE);
+      ppa_pending_buffer = NULL;
+      buffer_swap_needed = false;
+      bsp_display_unlock();
+    }
+  }
+
   // Smooth PPA preview every few frames while keeping full frame bandwidth
   // available for Core 1 decoding.
   static uint32_t preview_frame_seq = 0;
@@ -1882,11 +1962,13 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
       cam_ppa_client &&
       (settings_active || ((preview_frame_seq++ % preview_period) == 0));
   if (refresh_preview && display_buffer_a && display_buffer_b &&
-      current_display_buffer && !closing && preview_crop >= 2) {
+      current_display_buffer && !closing && !destruction_in_progress &&
+      preview_crop >= 2 &&
+      !__atomic_load_n(&ppa_preview_busy, __ATOMIC_ACQUIRE) &&
+      !__atomic_load_n(&ppa_preview_ready, __ATOMIC_ACQUIRE)) {
     uint8_t *back_buffer = (current_display_buffer == display_buffer_a)
                                ? display_buffer_b
                                : display_buffer_a;
-    uint8_t *display_src = back_buffer;
     float sim_scale = (float)CAMERA_SCREEN_WIDTH / (float)preview_crop;
     ppa_srm_oper_config_t srm = {
         .in.buffer = camera_buf,
@@ -1910,20 +1992,22 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
         .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
         .scale_x = sim_scale,
         .scale_y = sim_scale,
-        .mode = PPA_TRANS_MODE_BLOCKING,
+        .mode = PPA_TRANS_MODE_NON_BLOCKING,
     };
 
-    if (ppa_do_scale_rotate_mirror(cam_ppa_client, &srm) == ESP_OK) {
-      buffer_swap_needed = true;
-      if (!closing && !destruction_in_progress && bsp_display_lock(5)) {
-        if (!closing && !destruction_in_progress && camera_img) {
-          current_display_buffer = back_buffer;
-          img_refresh_dsc.data = display_src;
-          lv_img_set_src(camera_img, &img_refresh_dsc);
-        }
-        buffer_swap_needed = false;
-        bsp_display_unlock();
-      }
+    ppa_pending_buffer = back_buffer;
+    buffer_swap_needed = true;
+#ifdef QR_PERF_DEBUG
+    perf_metrics.ppa_start_time_us = esp_timer_get_time();
+#endif
+    __atomic_store_n(&ppa_preview_busy, true, __ATOMIC_RELEASE);
+    if (ppa_do_scale_rotate_mirror(cam_ppa_client, &srm) != ESP_OK) {
+      __atomic_store_n(&ppa_preview_busy, false, __ATOMIC_RELEASE);
+      ppa_pending_buffer = NULL;
+      buffer_swap_needed = false;
+#ifdef QR_PERF_DEBUG
+      perf_metrics.ppa_start_time_us = 0;
+#endif
     }
   }
 
@@ -1943,6 +2027,16 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
       __atomic_store_n(&decode_frame_in_flight, false, __ATOMIC_RELEASE);
     }
   }
+
+#ifdef QR_PERF_DEBUG
+  {
+    int64_t cb_dt = esp_timer_get_time() - cb_start_us;
+    if (cb_dt > 0) {
+      __atomic_add_fetch(&perf_metrics.total_frame_cb_time_us, (uint64_t)cb_dt,
+                         __ATOMIC_RELAXED);
+    }
+  }
+#endif
 
   __atomic_sub_fetch(&active_frame_operations, 1, __ATOMIC_SEQ_CST);
 }
@@ -1968,6 +2062,13 @@ static void camera_init(void) {
       if (ppa_register_client(&ppa_cfg, &cam_ppa_client) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register PPA client for camera scaler");
         cam_ppa_client = NULL;
+      } else {
+        ppa_event_callbacks_t ppa_cbs = {.on_trans_done =
+                                             ppa_preview_trans_done_cb};
+        if (ppa_client_register_event_callbacks(cam_ppa_client, &ppa_cbs) !=
+            ESP_OK) {
+          ESP_LOGW(TAG, "Failed to register PPA event callbacks");
+        }
       }
     }
     if (camera_ctlr_handle >= 0 && video_stream_stopped_for_destroy) {
@@ -2105,6 +2206,13 @@ static void camera_init(void) {
   if (ppa_register_client(&ppa_cfg, &cam_ppa_client) != ESP_OK) {
     ESP_LOGE(TAG, "Failed to register PPA client for camera scaler");
     cam_ppa_client = NULL;
+  } else {
+    ppa_event_callbacks_t ppa_cbs = {.on_trans_done =
+                                         ppa_preview_trans_done_cb};
+    if (ppa_client_register_event_callbacks(cam_ppa_client, &ppa_cbs) !=
+        ESP_OK) {
+      ESP_LOGW(TAG, "Failed to register PPA event callbacks");
+    }
   }
 }
 
@@ -2145,6 +2253,9 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   scan_completed = false;
   is_fully_initialized = false;
   active_frame_operations = 0;
+  __atomic_store_n(&ppa_preview_busy, false, __ATOMIC_RELEASE);
+  __atomic_store_n(&ppa_preview_ready, false, __ATOMIC_RELEASE);
+  ppa_pending_buffer = NULL;
   preview_paused_for_payload = false;
   decode_profile_seq = 0;
   qr_locked_scale_valid = false;
@@ -2253,6 +2364,19 @@ void qr_scanner_page_destroy(void) {
   if (remaining_ops > 0)
     ESP_LOGW(TAG, "Timeout waiting for frame operations (remaining: %d)",
              remaining_ops);
+
+  int ppa_wait = 0;
+  while (__atomic_load_n(&ppa_preview_busy, __ATOMIC_ACQUIRE) &&
+         ppa_wait < 30) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    ppa_wait++;
+  }
+  if (__atomic_load_n(&ppa_preview_busy, __ATOMIC_ACQUIRE)) {
+    ESP_LOGW(TAG, "Timeout waiting for async PPA preview transaction");
+  }
+  __atomic_store_n(&ppa_preview_busy, false, __ATOMIC_RELEASE);
+  __atomic_store_n(&ppa_preview_ready, false, __ATOMIC_RELEASE);
+  ppa_pending_buffer = NULL;
 
   if (camera_ctlr_handle >= 0) {
     esp_err_t close_ret = app_video_close(camera_ctlr_handle);

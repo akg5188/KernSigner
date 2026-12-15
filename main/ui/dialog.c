@@ -22,6 +22,15 @@ typedef struct {
   lv_obj_t *modal;
 } error_context_t;
 
+typedef struct {
+  lv_obj_t *msg_label;
+  dialog_style_t style;
+  int32_t extra_h;
+  dialog_callback_t cancel_cb;
+  void *cancel_user_data;
+  lv_obj_t *cancel_btn;
+} progress_context_t;
+
 static void info_ok_cb(lv_event_t *e) {
   info_context_t *ctx = lv_event_get_user_data(e);
   if (!ctx)
@@ -303,10 +312,43 @@ void dialog_show_danger_confirm(const char *message,
   show_confirm_internal(message, callback, user_data, style, true);
 }
 
-lv_obj_t *dialog_show_progress(const char *title, const char *message,
-                               dialog_style_t style) {
+static void progress_root_delete_cb(lv_event_t *e) {
+  progress_context_t *ctx = lv_event_get_user_data(e);
+  free(ctx);
+}
+
+static void progress_cancel_cb(lv_event_t *e) {
+  progress_context_t *ctx = lv_event_get_user_data(e);
+  if (!ctx || !ctx->cancel_cb)
+    return;
+  dialog_callback_t cb = ctx->cancel_cb;
+  void *user_data = ctx->cancel_user_data;
+  ctx->cancel_cb = NULL;
+  if (ctx->cancel_btn)
+    lv_obj_add_state(ctx->cancel_btn, LV_STATE_DISABLED);
+  if (ctx->msg_label) {
+    lv_label_set_text(ctx->msg_label,
+                      i18n_tr_or("dialog.cancelling", "Cancelling..."));
+  }
+  cb(user_data);
+}
+
+lv_obj_t *dialog_show_progress_cancellable(const char *title,
+                                           const char *message,
+                                           dialog_style_t style,
+                                           dialog_callback_t cancel_cb,
+                                           void *user_data) {
   lv_obj_t *root;
   lv_obj_t *dialog = create_dialog_container(style, &root);
+
+  progress_context_t *ctx = calloc(1, sizeof(progress_context_t));
+  if (ctx) {
+    ctx->style = style;
+    ctx->cancel_cb = cancel_cb;
+    ctx->cancel_user_data = user_data;
+    lv_obj_set_user_data(root, ctx);
+    lv_obj_add_event_cb(root, progress_root_delete_cb, LV_EVENT_DELETE, ctx);
+  }
 
   const char *display_title = title ? ui_i18n_text(title) : NULL;
   const char *display_message = message ? ui_i18n_text(message) : NULL;
@@ -324,8 +366,9 @@ lv_obj_t *dialog_show_progress(const char *title, const char *message,
     msg_y = lv_obj_get_height(title_label) + 10;
   }
 
+  lv_obj_t *msg_label = NULL;
   if (display_message) {
-    lv_obj_t *msg_label = theme_create_label(dialog, display_message, false);
+    msg_label = theme_create_label(dialog, display_message, false);
     lv_obj_set_width(msg_label, LV_PCT(90));
     lv_label_set_long_mode(msg_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(msg_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -333,10 +376,52 @@ lv_obj_t *dialog_show_progress(const char *title, const char *message,
     lv_obj_align(msg_label, LV_ALIGN_TOP_MID, 0, msg_y);
   }
 
+  int32_t extra_h = msg_y + 5;
+  if (cancel_cb && ctx) {
+    lv_obj_t *cancel_btn =
+        theme_create_button(dialog, i18n_tr_or("common.cancel", "Cancel"), false);
+    lv_obj_set_size(cancel_btn, LV_PCT(46), theme_get_button_height());
+    lv_obj_align(cancel_btn, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_add_event_cb(cancel_btn, progress_cancel_cb, LV_EVENT_CLICKED, ctx);
+    lv_obj_t *cancel_label = lv_obj_get_child(cancel_btn, 0);
+    if (cancel_label) {
+      lv_obj_set_style_text_color(cancel_label, no_color(), 0);
+      lv_obj_set_style_text_font(cancel_label, theme_font_medium(), 0);
+    }
+    ctx->cancel_btn = cancel_btn;
+    extra_h = msg_y + theme_get_button_height() + 14;
+  }
+
+  if (ctx) {
+    ctx->msg_label = msg_label;
+    ctx->extra_h = extra_h;
+  }
+
   dialog_fit_overlay(dialog, style, display_message ? display_message : "",
-                     msg_y + 5);
+                     extra_h);
 
   return root;
+}
+
+lv_obj_t *dialog_show_progress(const char *title, const char *message,
+                               dialog_style_t style) {
+  return dialog_show_progress_cancellable(title, message, style, NULL, NULL);
+}
+
+void dialog_update_progress(lv_obj_t *root, const char *message) {
+  if (!root || !message)
+    return;
+  progress_context_t *ctx = (progress_context_t *)lv_obj_get_user_data(root);
+  if (!ctx || !ctx->msg_label)
+    return;
+  const char *display_message = ui_i18n_text(message);
+  if (!display_message)
+    return;
+  lv_label_set_text(ctx->msg_label, display_message);
+  lv_obj_t *dialog = lv_obj_get_parent(ctx->msg_label);
+  if (dialog && dialog != root) {
+    dialog_fit_overlay(dialog, ctx->style, display_message, ctx->extra_h);
+  }
 }
 
 void dialog_show_message(const char *title, const char *message) {

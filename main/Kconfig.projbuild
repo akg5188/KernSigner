@@ -48,7 +48,7 @@ menu "KernSigner Configuration"
     config KSIG_PN5180_SPI_HZ
         int "PN5180 SPI clock Hz"
         default 1000000
-        range 100000 5000000
+        range 100000 7000000
         depends on KSIG_PN5180_ENABLED
         help
             SPI clock used for the PN5180 NFC module. The tested module is

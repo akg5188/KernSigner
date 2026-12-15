@@ -45,5 +45,11 @@ void dialog_show_message(const char *title, const char *message);
  */
 lv_obj_t *dialog_show_progress(const char *title, const char *message,
                                dialog_style_t style);
+lv_obj_t *dialog_show_progress_cancellable(const char *title,
+                                           const char *message,
+                                           dialog_style_t style,
+                                           dialog_callback_t cancel_cb,
+                                           void *user_data);
+void dialog_update_progress(lv_obj_t *root, const char *message);
 
 #endif

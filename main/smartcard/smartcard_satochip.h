@@ -219,6 +219,16 @@ esp_err_t smartcard_satochip_get_eth_account(const char *pin, const char *path,
 esp_err_t smartcard_satochip_get_web3_account(
     const char *pin, smartcard_satochip_web3_account_t *out,
     uint32_t timeout_ms, bool include_okx_multi_accounts);
+typedef enum {
+  SMARTCARD_SATOCHIP_STAGE_IDLE = 0,
+  SMARTCARD_SATOCHIP_STAGE_WAITING_CARD,
+  SMARTCARD_SATOCHIP_STAGE_CARD_DETECTED,
+  SMARTCARD_SATOCHIP_STAGE_SIGNING,
+} smartcard_satochip_stage_t;
+
+smartcard_satochip_stage_t smartcard_satochip_get_stage(void);
+void smartcard_satochip_reset_stage(void);
+
 typedef struct {
   const char *path;
   const uint8_t *digest;

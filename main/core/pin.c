@@ -83,11 +83,18 @@ static esp_err_t compute_device_salt(uint8_t salt_out[PIN_HASH_SIZE],
     return ESP_OK;
   }
 
+#ifdef CONFIG_KSIG_PRODUCTION_REQUIRE_PIN_HMAC
+  ESP_LOGE(TAG, "Rejecting deterministic fallback salt in production mode");
+  if (used_hmac)
+    *used_hmac = false;
+  return err;
+#else
   // Fallback: deterministic salt (no eFuse)
   ESP_LOGW(TAG, "HMAC peripheral unavailable, using fallback salt");
   if (used_hmac)
     *used_hmac = false;
   return compute_fallback_salt(salt_out);
+#endif
 }
 
 static esp_err_t compute_stored_pin_salt(uint8_t salt_out[PIN_HASH_SIZE],
@@ -101,9 +108,16 @@ static esp_err_t compute_stored_pin_salt(uint8_t salt_out[PIN_HASH_SIZE],
         *used_hmac = true;
       return compute_hmac_salt(salt_out);
     }
+#ifdef CONFIG_KSIG_PRODUCTION_REQUIRE_PIN_HMAC
+    ESP_LOGE(TAG, "Stored non-eFuse PIN rejected in production HMAC mode");
+    if (used_hmac)
+      *used_hmac = false;
+    return ESP_ERR_NOT_SUPPORTED;
+#else
     if (used_hmac)
       *used_hmac = false;
     return compute_fallback_salt(salt_out);
+#endif
   }
 
   // Older firmware did not always record the salt mode. Prefer the current

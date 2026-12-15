@@ -1,6 +1,7 @@
 #include "smartcard_ccid.h"
 
 #include "i18n/i18n.h"
+#include "smartcard_transport.h"
 
 #define SC_TR(key, fallback) i18n_tr_or("smartcard.ccid." key, fallback)
 
@@ -1948,13 +1949,32 @@ esp_err_t smartcard_ccid_probe(uint32_t timeout_ms) {
                 esp_err_to_name(err));
 
   TickType_t ticks = pdMS_TO_TICKS(timeout_ms ? timeout_ms : 12000);
-  if (s_ctx.done && xSemaphoreTake(s_ctx.done, ticks) == pdTRUE) {
-    if (s_ctx.lock)
-      xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
-    s_ctx.probe_active = false;
-    if (s_ctx.lock)
-      xSemaphoreGive(s_ctx.lock);
-    return smartcard_ccid_report_is_success(&s_ctx.report) ? ESP_OK : ESP_FAIL;
+  TickType_t start_ticks = xTaskGetTickCount();
+  while (s_ctx.done) {
+    if (smartcard_transport_is_cancelled()) {
+      if (s_ctx.lock)
+        xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
+      s_ctx.probe_active = false;
+      if (s_ctx.lock)
+        xSemaphoreGive(s_ctx.lock);
+      report_setf(SMARTCARD_CCID_STATE_FAIL, true,
+                  SC_TR("probe_cancelled", "Probe cancelled."));
+      return ESP_ERR_INVALID_STATE;
+    }
+    TickType_t elapsed = xTaskGetTickCount() - start_ticks;
+    if (elapsed >= ticks)
+      break;
+    TickType_t wait_ticks = ticks - elapsed;
+    if (wait_ticks > pdMS_TO_TICKS(100))
+      wait_ticks = pdMS_TO_TICKS(100);
+    if (xSemaphoreTake(s_ctx.done, wait_ticks) == pdTRUE) {
+      if (s_ctx.lock)
+        xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
+      s_ctx.probe_active = false;
+      if (s_ctx.lock)
+        xSemaphoreGive(s_ctx.lock);
+      return smartcard_ccid_report_is_success(&s_ctx.report) ? ESP_OK : ESP_FAIL;
+    }
   }
 
   if (s_ctx.lock)

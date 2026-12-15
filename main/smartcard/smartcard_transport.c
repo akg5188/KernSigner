@@ -24,6 +24,23 @@ static smartcard_transport_t s_selected = SMARTCARD_TRANSPORT_AUTO;
 static smartcard_transport_t s_active = SMARTCARD_TRANSPORT_USB_CCID;
 #endif
 static bool s_active_valid;
+static volatile bool s_cancel_requested = false;
+
+void smartcard_transport_request_cancel(void) {
+  __atomic_store_n(&s_cancel_requested, true, __ATOMIC_RELEASE);
+}
+
+void smartcard_transport_clear_cancel(void) {
+  __atomic_store_n(&s_cancel_requested, false, __ATOMIC_RELEASE);
+}
+
+bool smartcard_transport_is_cancelled(void) {
+  return __atomic_load_n(&s_cancel_requested, __ATOMIC_ACQUIRE);
+}
+
+void smartcard_transport_idle(void) {
+  smartcard_pn5180_rf_off();
+}
 
 #define SMARTCARD_TRANSPORT_DEFAULT_TIMEOUT_MS 30000U
 #define SMARTCARD_TRANSPORT_USB_FALLBACK_TIMEOUT_MS 3000U
@@ -100,6 +117,9 @@ smartcard_transport_t smartcard_transport_active(void) {
 esp_err_t smartcard_transport_probe(uint32_t timeout_ms) {
   const uint32_t timeout = default_timeout(timeout_ms);
 
+  if (smartcard_transport_is_cancelled())
+    return ESP_ERR_INVALID_STATE;
+
   if (s_selected == SMARTCARD_TRANSPORT_USB_CCID) {
     esp_err_t err = smartcard_ccid_probe(timeout);
     if (err == ESP_OK) {
@@ -116,6 +136,8 @@ esp_err_t smartcard_transport_probe(uint32_t timeout_ms) {
     esp_err_t pn5180_err = probe_pn5180_primary(timeout, &pn5180_present);
     if (pn5180_err == ESP_OK)
       return ESP_OK;
+    if (smartcard_transport_is_cancelled())
+      return pn5180_err;
 
     if (pn5180_present) {
       ESP_LOGW(TAG, "PN5180 present but no NFC smartcard ready; trying USB CCID fallback");
@@ -138,6 +160,8 @@ esp_err_t smartcard_transport_probe(uint32_t timeout_ms) {
     ESP_LOGI(TAG, "Auto-selected NFC PN5180 smartcard transport");
     return ESP_OK;
   }
+  if (smartcard_transport_is_cancelled())
+    return pn5180_err;
   if (pn5180_present) {
     ESP_LOGW(TAG, "PN5180 present but no NFC smartcard ready; trying USB CCID fallback");
     esp_err_t usb_err = probe_usb_fallback(timeout);

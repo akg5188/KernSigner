@@ -747,9 +747,11 @@ static bool append_path_component(char *buf, size_t buf_size, size_t *used,
   return true;
 }
 
-static bool claim_format_derivation_path(const claim_t *claim, char *buf,
-                                         size_t buf_size) {
-  if (!claim || !buf || buf_size < 3 || claim->derived_path_len == 0 ||
+static bool claim_format_derivation_path_len(const claim_t *claim,
+                                             size_t path_len, char *buf,
+                                             size_t buf_size) {
+  if (!claim || !buf || buf_size < 3 || path_len == 0 ||
+      path_len > claim->derived_path_len ||
       claim->derived_path_len > MAX_KEYPATH_TOTAL_DEPTH)
     return false;
 
@@ -759,13 +761,21 @@ static bool claim_format_derivation_path(const claim_t *claim, char *buf,
     return false;
   used = (size_t)written;
 
-  for (size_t i = 0; i < claim->derived_path_len; i++) {
+  for (size_t i = 0; i < path_len; i++) {
     if (!append_path_component(buf, buf_size, &used, claim->derived_path[i],
                                i == 0))
       return false;
   }
 
   return true;
+}
+
+static bool claim_format_derivation_path(const claim_t *claim, char *buf,
+                                         size_t buf_size) {
+  if (!claim)
+    return false;
+  return claim_format_derivation_path_len(claim, claim->derived_path_len, buf,
+                                          buf_size);
 }
 
 static size_t psbt_total_signature_count(const struct wally_psbt *psbt) {
@@ -811,6 +821,16 @@ size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet) {
     return 0;
   }
 
+  enum { PSBT_PARENT_KEY_CACHE_SLOTS = 4 };
+  typedef struct {
+    uint32_t path[MAX_KEYPATH_TOTAL_DEPTH];
+    size_t len;
+    struct ext_key *key;
+    uint32_t last_used;
+  } psbt_parent_key_cache_entry_t;
+
+  psbt_parent_key_cache_entry_t parent_cache[PSBT_PARENT_KEY_CACHE_SLOTS] = {0};
+  uint32_t cache_use_seq = 0;
   size_t signatures_added = 0;
 
   for (size_t i = 0; i < num_inputs; i++) {
@@ -820,17 +840,74 @@ size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet) {
       continue;
     }
 
-    char path_str[96];
-    if (!claim_format_derivation_path(&ownership.claim, path_str,
-                                      sizeof(path_str))) {
-      ESP_LOGE(TAG, "Failed to format derivation path for input %zu", i);
-      continue;
+    struct ext_key *derived_key = NULL;
+    const size_t full_len = ownership.claim.derived_path_len;
+    if (full_len >= 2 && full_len <= MAX_KEYPATH_TOTAL_DEPTH) {
+      const size_t parent_len = full_len - 1;
+      const uint32_t child_idx = ownership.claim.derived_path[parent_len];
+      struct ext_key *parent_key = NULL;
+
+      for (size_t s = 0; s < PSBT_PARENT_KEY_CACHE_SLOTS; s++) {
+        if (parent_cache[s].key && parent_cache[s].len == parent_len &&
+            memcmp(parent_cache[s].path, ownership.claim.derived_path,
+                   parent_len * sizeof(uint32_t)) == 0) {
+          parent_key = parent_cache[s].key;
+          parent_cache[s].last_used = ++cache_use_seq;
+          break;
+        }
+      }
+
+      if (!parent_key) {
+        char parent_path_str[96];
+        if (claim_format_derivation_path_len(&ownership.claim, parent_len,
+                                             parent_path_str,
+                                             sizeof(parent_path_str)) &&
+            key_get_derived_key(parent_path_str, &parent_key) && parent_key) {
+          size_t target_slot = 0;
+          uint32_t oldest_use = UINT32_MAX;
+          for (size_t s = 0; s < PSBT_PARENT_KEY_CACHE_SLOTS; s++) {
+            if (!parent_cache[s].key) {
+              target_slot = s;
+              break;
+            }
+            if (parent_cache[s].last_used < oldest_use) {
+              oldest_use = parent_cache[s].last_used;
+              target_slot = s;
+            }
+          }
+          if (parent_cache[target_slot].key) {
+            bip32_key_free(parent_cache[target_slot].key);
+            parent_cache[target_slot].key = NULL;
+          }
+          memcpy(parent_cache[target_slot].path, ownership.claim.derived_path,
+                 parent_len * sizeof(uint32_t));
+          parent_cache[target_slot].len = parent_len;
+          parent_cache[target_slot].key = parent_key;
+          parent_cache[target_slot].last_used = ++cache_use_seq;
+        }
+      }
+
+      if (parent_key) {
+        if (bip32_key_from_parent_alloc(parent_key, child_idx,
+                                        BIP32_FLAG_KEY_PRIVATE,
+                                        &derived_key) != WALLY_OK) {
+          derived_key = NULL;
+        }
+      }
     }
 
-    struct ext_key *derived_key = NULL;
-    if (!key_get_derived_key(path_str, &derived_key)) {
-      ESP_LOGE(TAG, "Failed to derive key for path: %s", path_str);
-      continue;
+    if (!derived_key) {
+      char path_str[96];
+      if (!claim_format_derivation_path(&ownership.claim, path_str,
+                                        sizeof(path_str))) {
+        ESP_LOGE(TAG, "Failed to format derivation path for input %zu", i);
+        continue;
+      }
+
+      if (!key_get_derived_key(path_str, &derived_key)) {
+        ESP_LOGE(TAG, "Failed to derive key for path: %s", path_str);
+        continue;
+      }
     }
 
     size_t before = psbt_total_signature_count(psbt);
@@ -847,6 +924,13 @@ size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet) {
       ESP_LOGE(TAG, "Failed to sign input %zu: %d", i, ret);
     }
   }
+
+  for (size_t s = 0; s < PSBT_PARENT_KEY_CACHE_SLOTS; s++) {
+    if (parent_cache[s].key) {
+      bip32_key_free(parent_cache[s].key);
+    }
+  }
+  memset(parent_cache, 0, sizeof(parent_cache));
 
   return signatures_added;
 }

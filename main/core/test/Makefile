@@ -37,56 +37,58 @@ ESP_STUBS_INC = stubs
 # Test includes: wally public headers + esp stubs + main source tree
 TEST_INCS = -I$(WALLY_INC) -I$(ESP_STUBS_INC) -I$(ROOT)/main
 
-LIBWALLY = libwally.a
+BUILD_DIR = build
+LIBWALLY = $(BUILD_DIR)/libwally.a
+COMBINED_OBJ = $(BUILD_DIR)/combined.o
 
 SRCS_DERIV = test_derivation_path.c
-TARGET_DERIV = test_derivation_path
+TARGET_DERIV = $(BUILD_DIR)/test_derivation_path
 
 SRCS_CUSTOM_DERIV = test_custom_derivation.c
-TARGET_CUSTOM_DERIV = test_custom_derivation
+TARGET_CUSTOM_DERIV = $(BUILD_DIR)/test_custom_derivation
 
 BTC_DERIVATION_SRC = ../btc_derivation.c ../btc_derivation.h
 SRCS_BTC_DERIVATION = test_btc_derivation.c
-TARGET_BTC_DERIVATION = test_btc_derivation
+TARGET_BTC_DERIVATION = $(BUILD_DIR)/test_btc_derivation
 
 SRCS_SS_PARSE = test_ss_whitelist_parse.c
-TARGET_SS_PARSE = test_ss_whitelist_parse
+TARGET_SS_PARSE = $(BUILD_DIR)/test_ss_whitelist_parse
 
 SRCS_SS_WHITELISTED = test_ss_whitelist_is_whitelisted.c
-TARGET_SS_WHITELISTED = test_ss_whitelist_is_whitelisted
+TARGET_SS_WHITELISTED = $(BUILD_DIR)/test_ss_whitelist_is_whitelisted
 
 SRCS_SS_REGEN = test_ss_whitelist_regen.c
-TARGET_SS_REGEN = test_ss_whitelist_regen
+TARGET_SS_REGEN = $(BUILD_DIR)/test_ss_whitelist_regen
 
 SRCS_PSB = test_purpose_binding.c
-TARGET_PSB = test_purpose_binding
+TARGET_PSB = $(BUILD_DIR)/test_purpose_binding
 
 SRCS_REG_MATCH = test_registry_match.c
-TARGET_REG_MATCH = test_registry_match
+TARGET_REG_MATCH = $(BUILD_DIR)/test_registry_match
 REGISTRY_SRC = ../registry.c ../registry.h
 REGISTRY_STUB_SRC = stubs/registry_stub.c
 
 SRCS_REG_PARSE = test_registry_parse.c
-TARGET_REG_PARSE = test_registry_parse
+TARGET_REG_PARSE = $(BUILD_DIR)/test_registry_parse
 
 PSBT_SRC = ../psbt.c ../psbt.h
 SRCS_PSBT_CLASSIFY = test_psbt_classify.c
-TARGET_PSBT_CLASSIFY = test_psbt_classify
+TARGET_PSBT_CLASSIFY = $(BUILD_DIR)/test_psbt_classify
 
 MNEMONIC_TOOLS_SRC = ../mnemonic_tools.c
 SRCS_MNEMONIC_TOOLS = test_mnemonic_tools.c
-TARGET_MNEMONIC_TOOLS = test_mnemonic_tools
+TARGET_MNEMONIC_TOOLS = $(BUILD_DIR)/test_mnemonic_tools
 
 SRCS_BIP85_KEY = test_bip85_key.c
-TARGET_BIP85_KEY = test_bip85_key
+TARGET_BIP85_KEY = $(BUILD_DIR)/test_bip85_key
 
 QR_RELAY_SRC = ../../qr/parser.c ../../../components/cUR/src/crc32.c ../../../components/bbqr/src/bbqr.c ../../../components/bbqr/src/base32.c ../../../components/bbqr/src/miniz.c ../../../components/cUR/src/bytewords.c ../../../components/cUR/src/fountain_decoder.c ../../../components/cUR/src/fountain_encoder.c ../../../components/cUR/src/fountain_utils.c ../../../components/cUR/src/ur.c ../../../components/cUR/src/ur_decoder.c ../../../components/cUR/src/utils.c ../../../components/cUR/src/sha256/sha256.c
 SRCS_QR_RELAY = test_qr_relay_parser.c
-TARGET_QR_RELAY = test_qr_relay_parser
+TARGET_QR_RELAY = $(BUILD_DIR)/test_qr_relay_parser
 
 MESSAGE_SIGN_SRC = ../message_sign.c ../message_sign.h
 SRCS_MESSAGE_SIGN = test_message_sign.c
-TARGET_MESSAGE_SIGN = test_message_sign
+TARGET_MESSAGE_SIGN = $(BUILD_DIR)/test_message_sign
 
 SS_SRC = ../ss_whitelist.c ../ss_whitelist.h
 KEY_SRC = ../key.c ../key.h ../../utils/secure_mem.h
@@ -95,9 +97,12 @@ I18N_MIN_SRC = ../../i18n/i18n_min.c
 
 all: $(TARGET_DERIV) $(TARGET_CUSTOM_DERIV) $(TARGET_BTC_DERIVATION) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MNEMONIC_TOOLS) $(TARGET_BIP85_KEY) $(TARGET_QR_RELAY) $(TARGET_MESSAGE_SIGN)
 
-$(LIBWALLY): $(WALLY_SRC)
-	$(CC) $(CFLAGS) $(WALLY_CFLAGS) -c -o combined.o $<
-	ar rcs $@ combined.o
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+$(LIBWALLY): $(WALLY_SRC) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(WALLY_CFLAGS) -c -o $(COMBINED_OBJ) $<
+	ar rcs $@ $(COMBINED_OBJ)
 
 $(TARGET_DERIV): $(SRCS_DERIV) $(KEY_SRC) $(I18N_MIN_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_DERIV) $(I18N_MIN_SRC) $(LIBWALLY)
@@ -135,7 +140,7 @@ $(TARGET_MNEMONIC_TOOLS): $(SRCS_MNEMONIC_TOOLS) $(MNEMONIC_TOOLS_SRC) $(KEY_STU
 $(TARGET_BIP85_KEY): $(SRCS_BIP85_KEY) ../key.c ../key.h $(MNEMONIC_TOOLS_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_BIP85_KEY) ../key.c $(MNEMONIC_TOOLS_SRC) $(I18N_MIN_SRC) $(LIBWALLY)
 
-$(TARGET_QR_RELAY): $(SRCS_QR_RELAY) $(QR_RELAY_SRC)
+$(TARGET_QR_RELAY): $(SRCS_QR_RELAY) $(QR_RELAY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(TEST_INCS) -I$(ROOT)/components/cUR/src -I$(ROOT)/components/bbqr/src -o $@ $(SRCS_QR_RELAY) $(QR_RELAY_SRC) -lm
 
 $(TARGET_MESSAGE_SIGN): $(SRCS_MESSAGE_SIGN) $(MESSAGE_SIGN_SRC) $(KEY_STUB_SRC) $(LIBWALLY)
@@ -158,6 +163,6 @@ run: $(TARGET_DERIV) $(TARGET_CUSTOM_DERIV) $(TARGET_BTC_DERIVATION) $(TARGET_SS
 	./$(TARGET_MESSAGE_SIGN)
 
 clean:
-	rm -f $(TARGET_DERIV) $(TARGET_CUSTOM_DERIV) $(TARGET_BTC_DERIVATION) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MNEMONIC_TOOLS) $(TARGET_BIP85_KEY) $(TARGET_QR_RELAY) $(TARGET_MESSAGE_SIGN) $(LIBWALLY) combined.o
+	rm -rf $(BUILD_DIR)
 
 .PHONY: all run clean

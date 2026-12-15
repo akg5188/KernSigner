@@ -4,6 +4,7 @@
 #include "../../core/mnemonic_slots.h"
 #include "../../core/wallet.h"
 #include "../../i18n/i18n.h"
+#include "../../smartcard/smartcard_async.h"
 #include "../../smartcard/smartcard_satochip.h"
 #include "../../ui/dialog.h"
 #include "../../ui/input_helpers.h"
@@ -644,6 +645,27 @@ static void render_address_result(const char *path, custom_address_type_t type,
   show_result_card();
 }
 
+static char s_smartcard_task_pin[80] = {0};
+static char s_smartcard_task_path[128] = {0};
+static custom_address_type_t s_smartcard_task_type = CUSTOM_ADDR_BTC_P2WPKH;
+static bool s_smartcard_task_is_testnet = false;
+static char s_smartcard_task_address[128] = {0};
+static char s_smartcard_task_err_body[256] = {0};
+static bool s_smartcard_task_ok = false;
+
+static const char *custom_deriv_stage_text(smartcard_satochip_stage_t stage,
+                                          void *user_data) {
+  (void)user_data;
+  if (stage == SMARTCARD_SATOCHIP_STAGE_CARD_DETECTED) {
+    static char msg[192];
+    snprintf(msg, sizeof(msg), "%s\n%s",
+             i18n_tr_or("sign.card_detected", "Card detected"),
+             i18n_tr_or("sign.reading_card", "Reading card..."));
+    return msg;
+  }
+  return NULL;
+}
+
 static bool render_smartcard_address(const char *pin, const char *path,
                                      custom_address_type_t type,
                                      bool is_testnet, char *address,
@@ -681,6 +703,34 @@ static bool render_smartcard_address(const char *pin, const char *path,
   snprintf(address, address_len, "%s", btc.address);
   secure_memzero(&btc, sizeof(btc));
   return true;
+}
+
+static void custom_deriv_smartcard_work(void *user_data) {
+  (void)user_data;
+  s_smartcard_task_ok = render_smartcard_address(
+      s_smartcard_task_pin, s_smartcard_task_path, s_smartcard_task_type,
+      s_smartcard_task_is_testnet, s_smartcard_task_address,
+      sizeof(s_smartcard_task_address), s_smartcard_task_err_body,
+      sizeof(s_smartcard_task_err_body));
+  secure_memzero(s_smartcard_task_pin, sizeof(s_smartcard_task_pin));
+}
+
+static void custom_deriv_smartcard_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (!page_screen || cancelled)
+    return;
+
+  if (!s_smartcard_task_ok) {
+    show_failure(i18n_tr_or("dialog.failed", "Failed"),
+                 s_smartcard_task_err_body[0]
+                     ? s_smartcard_task_err_body
+                     : i18n_tr_or("smartcard.read_failed",
+                                  "Smartcard read failed"));
+    return;
+  }
+
+  render_address_result(s_smartcard_task_path, s_smartcard_task_type,
+                        s_smartcard_task_address);
 }
 
 static void render_success(const char *path, custom_address_type_t type,
@@ -744,27 +794,39 @@ static void smartcard_pin_ready_cb(lv_event_t *e) {
     return;
   }
 
-  char pin_copy[80];
-  snprintf(pin_copy, sizeof(pin_copy), "%s", pin_text);
-  lv_textarea_set_text(smartcard_pin_input.textarea, "");
-  hide_all_input_keyboards();
-
-  char address[128];
-  char err_body[256] = {0};
-  bool ok = render_smartcard_address(pin_copy, path, type, is_testnet,
-                                     address, sizeof(address), err_body,
-                                     sizeof(err_body));
-  secure_memzero(pin_copy, sizeof(pin_copy));
-
-  if (!ok) {
-    show_failure(i18n_tr_or("dialog.failed", "Failed"),
-                 err_body[0] ? err_body
-                             : i18n_tr_or("smartcard.read_failed",
-                                          "Smartcard read failed"));
+  if (smartcard_async_is_busy()) {
+    dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
 
-  render_address_result(path, type, address);
+  snprintf(s_smartcard_task_pin, sizeof(s_smartcard_task_pin), "%s", pin_text);
+  snprintf(s_smartcard_task_path, sizeof(s_smartcard_task_path), "%s", path);
+  s_smartcard_task_type = type;
+  s_smartcard_task_is_testnet = is_testnet;
+  s_smartcard_task_address[0] = '\0';
+  s_smartcard_task_err_body[0] = '\0';
+  s_smartcard_task_ok = false;
+
+  lv_textarea_set_text(smartcard_pin_input.textarea, "");
+  hide_all_input_keyboards();
+
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "deriv_card",
+      .psram_stack_size = 12288,
+      .internal_stack_size = 12288,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = i18n_tr_or("sign.reading_card", "Reading card..."),
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Smartcard task failed to start",
+      .work_fn = custom_deriv_smartcard_work,
+      .done_fn = custom_deriv_smartcard_done,
+      .stage_text_fn = custom_deriv_stage_text,
+      .user_data = NULL,
+  };
+  if (!smartcard_async_start(&async_cfg)) {
+    secure_memzero(s_smartcard_task_pin, sizeof(s_smartcard_task_pin));
+  }
 }
 
 static void input_focus_cb(lv_event_t *e) {
@@ -1060,7 +1122,7 @@ void custom_derivation_page_create_with_import(lv_obj_t *parent,
                         LV_EVENT_VALUE_CHANGED, NULL);
     lv_textarea_set_text(
         path_input.textarea,
-        default_path_for_type(CUSTOM_ADDR_BTC_P2PKH,
+        default_path_for_type(CUSTOM_ADDR_BTC_P2WPKH,
                               wallet_get_network() == WALLET_NETWORK_TESTNET));
   }
   ui_text_input_hide(&path_input);
@@ -1151,6 +1213,7 @@ void custom_derivation_page_show(void) {
 }
 
 void custom_derivation_page_hide(void) {
+  smartcard_async_abort();
   if (page_screen)
     lv_obj_add_flag(page_screen, LV_OBJ_FLAG_HIDDEN);
   ui_text_input_hide(&path_input);
@@ -1158,6 +1221,7 @@ void custom_derivation_page_hide(void) {
 }
 
 void custom_derivation_page_destroy(void) {
+  smartcard_async_abort();
   if (result_card) {
     lv_obj_del(result_card);
     result_card = NULL;

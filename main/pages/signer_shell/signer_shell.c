@@ -12,6 +12,7 @@
 #include "i18n/i18n.h"
 #include "qr/scanner.h"
 #include "qr/viewer.h"
+#include "smartcard/smartcard_async.h"
 #include "smartcard/smartcard_ccid.h"
 #include "smartcard/smartcard_satochip.h"
 #include "smartcard/smartcard_transport.h"
@@ -1313,7 +1314,6 @@ static void smartcard_web3_scan_event_cb(lv_event_t *event);
 static void shell_transient_state_reset(void);
 static void satochip_maint_input_cleanup(void);
 static bool satochip_legacy_seedkeeper_id(const char *id);
-static bool smartcard_task_busy(void);
 static void smartcard_probe_start(lv_obj_t *label);
 static void satochip_status_start(lv_obj_t *label);
 static lv_obj_t *satochip_maint_attach_extra_field(lv_obj_t *parent,
@@ -3521,11 +3521,26 @@ static void create_satochip_qr_block(lv_obj_t *panel,
 
 #define SATOCHIP_CONNECT_TASK_STACK_SIZE 16384
 
-static lv_obj_t *s_satochip_progress_dialog;
-static lv_timer_t *s_satochip_poll_timer;
-static TaskHandle_t s_satochip_task_handle;
-static volatile bool s_satochip_task_done;
-static volatile bool s_satochip_task_with_caps;
+static const char *signer_shell_stage_text(smartcard_satochip_stage_t stage,
+                                           void *user_data) {
+  (void)user_data;
+  static char msg[192];
+  if (stage == SMARTCARD_SATOCHIP_STAGE_CARD_DETECTED) {
+    snprintf(msg, sizeof(msg), "%s\n%s",
+             i18n_tr_or("sign.card_detected", "Card detected"),
+             i18n_tr_or("sign.reading_card", "Reading card..."));
+    return msg;
+  }
+  if (stage == SMARTCARD_SATOCHIP_STAGE_SIGNING) {
+    snprintf(msg, sizeof(msg), "%s\n%s",
+             i18n_tr_or("sign.card_detected", "Card detected"),
+             i18n_tr_or("scan.signing_wait",
+                        "Signing is in progress. Please wait."));
+    return msg;
+  }
+  return NULL;
+}
+
 static esp_err_t s_satochip_task_err = ESP_OK;
 static char s_satochip_task_pin[80];
 static smartcard_satochip_web3_account_t s_satochip_task_card_account;
@@ -3552,11 +3567,10 @@ static void satochip_pin_cancel_cb(lv_event_t *event) {
   satochip_pin_back_cb(event);
 }
 
-static void satochip_connect_task(void *arg) {
-  (void)arg;
+static void satochip_connect_work(void *user_data) {
+  (void)user_data;
   memset(&s_satochip_task_card_account, 0,
          sizeof(s_satochip_task_card_account));
-  const bool delete_with_caps = s_satochip_task_with_caps;
   const bool include_okx_multi_accounts =
       s_satochip_pending_profile == EVM_WEB3_PROFILE_OKX;
   ESP_LOGD(TAG, "SATOCHIP_CONNECT begin okx_multi=%u",
@@ -3567,19 +3581,12 @@ static void satochip_connect_task(void *arg) {
   ESP_LOGD(TAG, "SATOCHIP_CONNECT done err=%s",
            esp_err_to_name(s_satochip_task_err));
   secure_memzero(s_satochip_task_pin, sizeof(s_satochip_task_pin));
-  __atomic_store_n(&s_satochip_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
-static void satochip_connect_finish_ui(void) {
-  if (s_satochip_progress_dialog) {
-    lv_obj_del(s_satochip_progress_dialog);
-    s_satochip_progress_dialog = NULL;
-  }
+static void satochip_connect_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled)
+    return;
 
   if (s_satochip_task_err != ESP_OK) {
     char msg[320];
@@ -3637,45 +3644,17 @@ static void satochip_connect_finish_ui(void) {
   secure_memzero(&external_account, sizeof(external_account));
 }
 
-static void satochip_connect_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_satochip_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_satochip_poll_timer) {
-    lv_timer_del(s_satochip_poll_timer);
-    s_satochip_poll_timer = NULL;
-  }
-  s_satochip_task_handle = NULL;
-  s_satochip_task_with_caps = false;
-  satochip_connect_finish_ui();
-}
-
-static lv_obj_t *s_satochip_tool_progress_dialog;
-static lv_timer_t *s_satochip_tool_poll_timer;
-static TaskHandle_t s_satochip_tool_task_handle;
-static volatile bool s_satochip_tool_task_done;
-static volatile bool s_satochip_tool_task_with_caps;
 static esp_err_t s_satochip_tool_task_err = ESP_OK;
 static char s_satochip_tool_pin[80];
 static char s_satochip_tool_path[128];
 static char s_satochip_tool_title[64];
 static char s_satochip_tool_result[768];
 static char s_satochip_tool_qr_payload[256];
-static lv_obj_t *s_card_info_progress_dialog;
-static lv_timer_t *s_card_info_poll_timer;
-static TaskHandle_t s_card_info_task_handle;
-static volatile bool s_card_info_task_done;
-static volatile bool s_card_info_task_with_caps;
 static esp_err_t s_card_info_task_err = ESP_OK;
 static EXT_RAM_BSS_ATTR char s_card_info_result[2048];
 
-static void card_info_finish_ui(void);
-static void card_info_poll_cb(lv_timer_t *timer);
-
-static void card_info_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = s_card_info_task_with_caps;
+static void card_info_work(void *user_data) {
+  (void)user_data;
   ESP_LOGD(TAG, "CARD_INFO begin");
 
   s_card_info_task_err = ESP_OK;
@@ -3706,79 +3685,45 @@ static void card_info_task(void *arg) {
 
   s_card_info_task_err = probe_err;
   secure_memzero(&label, sizeof(label));
-  __atomic_store_n(&s_card_info_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
+}
+
+static void card_info_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled) {
+    s_card_info_result[0] = '\0';
   }
-  vTaskDelete(NULL);
+  (void)signer_shell_show_screen(s_current_screen_id);
 }
 
 static void card_info_start(void) {
-  if (smartcard_task_busy()) {
+  if (smartcard_async_is_busy()) {
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
 
   s_card_info_result[0] = '\0';
-  __atomic_store_n(&s_card_info_task_done, false, __ATOMIC_RELEASE);
   s_card_info_task_err = ESP_ERR_INVALID_STATE;
-  s_card_info_task_with_caps = false;
 
-  s_card_info_progress_dialog =
-      dialog_show_progress("Reading Card Info", "Reading",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-
-  s_card_info_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      card_info_task, "card_info", SATOCHIP_CONNECT_TASK_STACK_SIZE, NULL, 4,
-      &s_card_info_task_handle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    s_card_info_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        card_info_task, "card_info", SATOCHIP_CONNECT_TASK_STACK_SIZE, NULL, 4,
-        &s_card_info_task_handle, 1);
-  }
-  if (ok != pdPASS) {
-    s_card_info_task_handle = NULL;
-    s_card_info_task_with_caps = false;
-    if (s_card_info_progress_dialog) {
-      lv_obj_del(s_card_info_progress_dialog);
-      s_card_info_progress_dialog = NULL;
-    }
-    dialog_show_error("Card info task failed to start", NULL, 0);
-    return;
-  }
-
-  s_card_info_poll_timer = lv_timer_create(card_info_poll_cb, 100, NULL);
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "card_info",
+      .psram_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = "Reading Card Info",
+      .initial_message = "Reading",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Card info task failed to start",
+      .work_fn = card_info_work,
+      .done_fn = card_info_done,
+      .stage_text_fn = signer_shell_stage_text,
+      .user_data = NULL,
+  };
+  (void)smartcard_async_start(&async_cfg);
 }
 
 static void card_info_start_event_cb(lv_event_t *event) {
   (void)event;
   card_info_start();
-}
-
-static void card_info_finish_ui(void) {
-  if (s_card_info_progress_dialog) {
-    lv_obj_del(s_card_info_progress_dialog);
-    s_card_info_progress_dialog = NULL;
-  }
-  s_card_info_task_handle = NULL;
-  s_card_info_task_with_caps = false;
-  (void)signer_shell_show_screen(s_current_screen_id);
-}
-
-static void card_info_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_card_info_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_card_info_poll_timer) {
-    lv_timer_del(s_card_info_poll_timer);
-    s_card_info_poll_timer = NULL;
-  }
-  card_info_finish_ui();
 }
 
 static void create_card_info_block(lv_obj_t *parent) {
@@ -4000,9 +3945,8 @@ static bool satochip_xpub_request_for_mode(satochip_tool_mode_t mode,
   }
 }
 
-static void satochip_tool_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = s_satochip_tool_task_with_caps;
+static void satochip_tool_work(void *user_data) {
+  (void)user_data;
   ESP_LOGD(TAG, "SATOCHIP_TOOL begin mode=%d", (int)s_satochip_tool_mode);
   s_satochip_tool_task_err = ESP_ERR_INVALID_STATE;
   s_satochip_tool_result[0] = '\0';
@@ -4093,19 +4037,12 @@ static void satochip_tool_task(void *arg) {
   }
 
   secure_memzero(s_satochip_tool_pin, sizeof(s_satochip_tool_pin));
-  __atomic_store_n(&s_satochip_tool_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
-static void satochip_tool_finish_ui(void) {
-  if (s_satochip_tool_progress_dialog) {
-    lv_obj_del(s_satochip_tool_progress_dialog);
-    s_satochip_tool_progress_dialog = NULL;
-  }
+static void satochip_tool_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled)
+    return;
 
   lv_obj_clean(s_parent);
   theme_apply_screen(s_parent);
@@ -4175,26 +4112,12 @@ static void satochip_tool_finish_ui(void) {
                  sizeof(s_satochip_tool_qr_payload));
 }
 
-static void satochip_tool_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_satochip_tool_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_satochip_tool_poll_timer) {
-    lv_timer_del(s_satochip_tool_poll_timer);
-    s_satochip_tool_poll_timer = NULL;
-  }
-  s_satochip_tool_task_handle = NULL;
-  s_satochip_tool_task_with_caps = false;
-  satochip_tool_finish_ui();
-}
-
 static void satochip_tool_start(const char *pin_text) {
   if (!pin_text || pin_text[0] == '\0') {
     dialog_show_error("Enter smartcard PIN", NULL, 1600);
     return;
   }
-  if (smartcard_task_busy()) {
+  if (smartcard_async_is_busy()) {
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
@@ -4216,42 +4139,28 @@ static void satochip_tool_start(const char *pin_text) {
   snprintf(s_satochip_tool_pin, sizeof(s_satochip_tool_pin), "%s", pin_text);
   snprintf(s_satochip_tool_path, sizeof(s_satochip_tool_path), "%s",
            normalized_path);
-  __atomic_store_n(&s_satochip_tool_task_done, false, __ATOMIC_RELEASE);
   s_satochip_tool_task_err = ESP_ERR_INVALID_STATE;
-  s_satochip_tool_task_with_caps = false;
   s_satochip_tool_title[0] = '\0';
   s_satochip_tool_result[0] = '\0';
   s_satochip_tool_qr_payload[0] = '\0';
 
-  s_satochip_tool_progress_dialog =
-      dialog_show_progress("Reading Smartcard", "Reading",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-
-  s_satochip_tool_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      satochip_tool_task, "satochip_tool", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_tool_task_handle, 1,
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    s_satochip_tool_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        satochip_tool_task, "satochip_tool", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_tool_task_handle, 1);
-  }
-  if (ok != pdPASS) {
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "satochip_tool",
+      .psram_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = "Reading",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Smartcard task failed to start",
+      .work_fn = satochip_tool_work,
+      .done_fn = satochip_tool_done,
+      .stage_text_fn = signer_shell_stage_text,
+      .user_data = NULL,
+  };
+  if (!smartcard_async_start(&async_cfg)) {
     secure_memzero(s_satochip_tool_pin, sizeof(s_satochip_tool_pin));
-    s_satochip_tool_task_handle = NULL;
-    s_satochip_tool_task_with_caps = false;
-    if (s_satochip_tool_progress_dialog) {
-      lv_obj_del(s_satochip_tool_progress_dialog);
-      s_satochip_tool_progress_dialog = NULL;
-    }
-    dialog_show_error("Smartcard task failed to start", NULL, 0);
-    return;
   }
-
-  s_satochip_tool_poll_timer = lv_timer_create(satochip_tool_poll_cb, 100, NULL);
 }
 
 static void satochip_pin_ready_cb(lv_event_t *event) {
@@ -4275,7 +4184,7 @@ static void satochip_pin_ready_cb(lv_event_t *event) {
   }
   satochip_pin_input_cleanup();
 
-  if (smartcard_task_busy()) {
+  if (smartcard_async_is_busy()) {
     secure_memzero(pin_copy, sizeof(pin_copy));
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
@@ -4283,51 +4192,27 @@ static void satochip_pin_ready_cb(lv_event_t *event) {
 
   snprintf(s_satochip_task_pin, sizeof(s_satochip_task_pin), "%s", pin_copy);
   secure_memzero(pin_copy, sizeof(pin_copy));
-  __atomic_store_n(&s_satochip_task_done, false, __ATOMIC_RELEASE);
   s_satochip_task_err = ESP_ERR_INVALID_STATE;
   memset(&s_satochip_task_card_account, 0,
          sizeof(s_satochip_task_card_account));
-  s_satochip_task_with_caps = false;
 
-  s_satochip_progress_dialog =
-      dialog_show_progress("Reading Smartcard", "Reading",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-
-  s_satochip_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      satochip_connect_task, "satochip_conn", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_task_handle, 1,
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    ESP_LOGW(TAG,
-             "Satochip connect task PSRAM stack failed; internal=%u min_internal=%u spiram=%u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    s_satochip_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        satochip_connect_task, "satochip_conn", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_task_handle, 1);
-  }
-  if (ok != pdPASS) {
-    ESP_LOGE(TAG,
-             "Satochip connect task create failed; internal=%u min_internal=%u spiram=%u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "satochip_conn",
+      .psram_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = "Reading",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Smartcard task failed to start",
+      .work_fn = satochip_connect_work,
+      .done_fn = satochip_connect_done,
+      .stage_text_fn = signer_shell_stage_text,
+      .user_data = NULL,
+  };
+  if (!smartcard_async_start(&async_cfg)) {
     secure_memzero(s_satochip_task_pin, sizeof(s_satochip_task_pin));
-    s_satochip_task_handle = NULL;
-    s_satochip_task_with_caps = false;
-    if (s_satochip_progress_dialog) {
-      lv_obj_del(s_satochip_progress_dialog);
-      s_satochip_progress_dialog = NULL;
-    }
-    dialog_show_error("Smartcard task failed to start", NULL, 0);
-    return;
   }
-
-  s_satochip_poll_timer = lv_timer_create(satochip_connect_poll_cb, 100, NULL);
 }
 
 static void create_satochip_connect_block(lv_obj_t *parent,
@@ -4636,18 +4521,8 @@ static void create_hardware_snapshot_block(lv_obj_t *parent,
 
 static uint32_t s_touch_count;
 
-static lv_obj_t *s_smartcard_probe_progress_dialog;
-static lv_timer_t *s_smartcard_probe_poll_timer;
-static TaskHandle_t s_smartcard_probe_task_handle;
-static volatile bool s_smartcard_probe_task_done;
-static volatile bool s_smartcard_probe_task_with_caps;
 static esp_err_t s_smartcard_probe_task_err = ESP_OK;
 
-static lv_obj_t *s_satochip_status_progress_dialog;
-static lv_timer_t *s_satochip_status_poll_timer;
-static TaskHandle_t s_satochip_status_task_handle;
-static volatile bool s_satochip_status_task_done;
-static volatile bool s_satochip_status_task_with_caps;
 static esp_err_t s_satochip_status_task_err = ESP_OK;
 static bool s_satochip_status_app_selected;
 static EXT_RAM_BSS_ATTR char s_satochip_status_text[768];
@@ -4672,39 +4547,16 @@ static void refresh_smartcard_label(lv_obj_t *label) {
   lv_obj_set_style_text_color(label, color, 0);
 }
 
-static void smartcard_probe_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = s_smartcard_probe_task_with_caps;
+static void smartcard_probe_work(void *user_data) {
+  (void)user_data;
   s_smartcard_probe_task_err = smartcard_transport_probe(30000);
-  __atomic_store_n(&s_smartcard_probe_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
-static void smartcard_probe_finish_ui(void) {
-  if (s_smartcard_probe_progress_dialog) {
-    lv_obj_del(s_smartcard_probe_progress_dialog);
-    s_smartcard_probe_progress_dialog = NULL;
-  }
-  s_smartcard_probe_task_handle = NULL;
-  s_smartcard_probe_task_with_caps = false;
+static void smartcard_probe_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  (void)cancelled;
   if (strcmp(s_current_screen_id, "smartcard_probe") == 0)
     (void)signer_shell_show_screen("smartcard_probe");
-}
-
-static void smartcard_probe_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_smartcard_probe_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_smartcard_probe_poll_timer) {
-    lv_timer_del(s_smartcard_probe_poll_timer);
-    s_smartcard_probe_poll_timer = NULL;
-  }
-  smartcard_probe_finish_ui();
 }
 
 static void smartcard_probe_start(lv_obj_t *label) {
@@ -4718,7 +4570,7 @@ static void smartcard_probe_start(lv_obj_t *label) {
   return;
 #endif
 
-  if (smartcard_task_busy()) {
+  if (smartcard_async_is_busy()) {
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
@@ -4727,37 +4579,23 @@ static void smartcard_probe_start(lv_obj_t *label) {
     lv_label_set_text(label, i18n_tr_or("dialog.processing", "Checking"));
     lv_obj_set_style_text_color(label, highlight_color(), 0);
   }
-  __atomic_store_n(&s_smartcard_probe_task_done, false, __ATOMIC_RELEASE);
   s_smartcard_probe_task_err = ESP_ERR_INVALID_STATE;
-  s_smartcard_probe_task_with_caps = false;
-  s_smartcard_probe_progress_dialog =
-      dialog_show_progress("Smartcard Probe", "Checking",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
 
-  s_smartcard_probe_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      smartcard_probe_task, "card_probe", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_smartcard_probe_task_handle, 1,
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    s_smartcard_probe_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        smartcard_probe_task, "card_probe", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_smartcard_probe_task_handle, 1);
-  }
-  if (ok != pdPASS) {
-    s_smartcard_probe_task_handle = NULL;
-    s_smartcard_probe_task_with_caps = false;
-    if (s_smartcard_probe_progress_dialog) {
-      lv_obj_del(s_smartcard_probe_progress_dialog);
-      s_smartcard_probe_progress_dialog = NULL;
-    }
-    dialog_show_error("Probe task failed to start", NULL, 0);
-    return;
-  }
-  s_smartcard_probe_poll_timer =
-      lv_timer_create(smartcard_probe_poll_cb, 100, NULL);
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "card_probe",
+      .psram_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = "Checking",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Probe task failed to start",
+      .work_fn = smartcard_probe_work,
+      .done_fn = smartcard_probe_done,
+      .stage_text_fn = NULL,
+      .user_data = NULL,
+  };
+  (void)smartcard_async_start(&async_cfg);
 }
 
 static void smartcard_probe_event_cb(lv_event_t *event) {
@@ -4789,9 +4627,8 @@ static void satochip_status_event_cb(lv_event_t *event) {
   satochip_status_start(label);
 }
 
-static void satochip_status_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = s_satochip_status_task_with_caps;
+static void satochip_status_work(void *user_data) {
+  (void)user_data;
   s_satochip_status_task_err = ESP_ERR_INVALID_STATE;
   s_satochip_status_app_selected = false;
   s_satochip_status_text[0] = '\0';
@@ -4801,7 +4638,7 @@ static void satochip_status_task(void *arg) {
     s_satochip_status_task_err = ESP_ERR_NO_MEM;
     snprintf(s_satochip_status_text, sizeof(s_satochip_status_text),
              "Out of memory. Read canceled.");
-    goto status_done;
+    return;
   }
 
   s_satochip_status_task_err = smartcard_satochip_read_status(status, 30000);
@@ -4810,38 +4647,16 @@ static void satochip_status_task(void *arg) {
                                    sizeof(s_satochip_status_text));
   secure_memzero(status, sizeof(*status));
   free(status);
-
-status_done:
-  __atomic_store_n(&s_satochip_status_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
-static void satochip_status_finish_ui(void) {
-  if (s_satochip_status_progress_dialog) {
-    lv_obj_del(s_satochip_status_progress_dialog);
-    s_satochip_status_progress_dialog = NULL;
+static void satochip_status_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled) {
+    s_satochip_status_text[0] = '\0';
   }
-  s_satochip_status_task_handle = NULL;
-  s_satochip_status_task_with_caps = false;
   if (strcmp(s_current_screen_id, "smartcard_web3_scan") == 0 ||
       strcmp(s_current_screen_id, "web3_satochip") == 0)
     (void)signer_shell_show_screen(s_current_screen_id);
-}
-
-static void satochip_status_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_satochip_status_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_satochip_status_poll_timer) {
-    lv_timer_del(s_satochip_status_poll_timer);
-    s_satochip_status_poll_timer = NULL;
-  }
-  satochip_status_finish_ui();
 }
 
 static void satochip_status_start(lv_obj_t *label) {
@@ -4864,7 +4679,7 @@ static void satochip_status_start(lv_obj_t *label) {
   return;
 #endif
 
-  if (smartcard_task_busy()) {
+  if (smartcard_async_is_busy()) {
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
@@ -4875,37 +4690,23 @@ static void satochip_status_start(lv_obj_t *label) {
   }
   s_satochip_status_text[0] = '\0';
   s_satochip_status_app_selected = false;
-  __atomic_store_n(&s_satochip_status_task_done, false, __ATOMIC_RELEASE);
   s_satochip_status_task_err = ESP_ERR_INVALID_STATE;
-  s_satochip_status_task_with_caps = false;
-  s_satochip_status_progress_dialog =
-      dialog_show_progress("Reading Status", "Reading",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
 
-  s_satochip_status_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      satochip_status_task, "card_status", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_status_task_handle, 1,
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    s_satochip_status_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        satochip_status_task, "card_status", SATOCHIP_CONNECT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_status_task_handle, 1);
-  }
-  if (ok != pdPASS) {
-    s_satochip_status_task_handle = NULL;
-    s_satochip_status_task_with_caps = false;
-    if (s_satochip_status_progress_dialog) {
-      lv_obj_del(s_satochip_status_progress_dialog);
-      s_satochip_status_progress_dialog = NULL;
-    }
-    dialog_show_error("Read task failed to start", NULL, 0);
-    return;
-  }
-  s_satochip_status_poll_timer =
-      lv_timer_create(satochip_status_poll_cb, 100, NULL);
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "card_status",
+      .psram_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_CONNECT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = "Reading",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Read task failed to start",
+      .work_fn = satochip_status_work,
+      .done_fn = satochip_status_done,
+      .stage_text_fn = signer_shell_stage_text,
+      .user_data = NULL,
+  };
+  (void)smartcard_async_start(&async_cfg);
 }
 
 static void create_satochip_web3_block(lv_obj_t *parent) {
@@ -4994,11 +4795,6 @@ static bool s_satochip_maint_input_active;
 static lv_obj_t *s_satochip_maint_extra_a;
 static lv_obj_t *s_satochip_maint_extra_b;
 static lv_obj_t *s_satochip_maint_extra_c;
-static lv_obj_t *s_satochip_maint_progress_dialog;
-static lv_timer_t *s_satochip_maint_poll_timer;
-static TaskHandle_t s_satochip_maint_task_handle;
-static volatile bool s_satochip_maint_task_done;
-static volatile bool s_satochip_maint_task_with_caps;
 static esp_err_t s_satochip_maint_task_err = ESP_OK;
 static EXT_RAM_BSS_ATTR char s_satochip_maint_result[8192];
 static char s_satochip_maint_pin[80];
@@ -5068,12 +4864,6 @@ static lv_obj_t *satochip_maint_attach_extra_field(lv_obj_t *parent,
                                                    lv_obj_t **slot);
 static void satochip_hex_bytes_upper(const uint8_t *data, size_t len, char *out,
                                      size_t out_len);
-
-static bool smartcard_task_busy(void) {
-  return s_satochip_task_handle || s_satochip_tool_task_handle ||
-         s_card_info_task_handle || s_satochip_maint_task_handle ||
-         s_smartcard_probe_task_handle || s_satochip_status_task_handle;
-}
 
 #define SEEDKEEPER_TYPE_MASTERSEED 0x10
 #define SEEDKEEPER_TYPE_BIP39_MNEMONIC 0x30
@@ -6973,9 +6763,8 @@ static lv_obj_t *satochip_maint_attach_extra_field(lv_obj_t *parent,
   return textarea;
 }
 
-static void satochip_maint_task(void *arg) {
-  (void)arg;
-  const bool delete_with_caps = s_satochip_maint_task_with_caps;
+static void satochip_maint_work(void *user_data) {
+  (void)user_data;
   s_satochip_maint_task_err = ESP_ERR_INVALID_STATE;
   s_satochip_maint_result[0] = '\0';
   satochip_maint_log_stack_watermark("start");
@@ -8015,24 +7804,17 @@ satochip_maint_done:
   if (s_satochip_maint_mode == SATOCHIP_MAINT_SEEDKEEPER_SAVE_SECRET)
     secure_memzero(s_satochip_seedkeeper_scanned_secret,
                    sizeof(s_satochip_seedkeeper_scanned_secret));
-  __atomic_store_n(&s_satochip_maint_task_done, true, __ATOMIC_RELEASE);
-  if (delete_with_caps) {
-    vTaskDeleteWithCaps(NULL);
-    return;
-  }
-  vTaskDelete(NULL);
 }
 
-static void satochip_maint_finish_ui(void) {
+static void satochip_maint_done(void *user_data, bool cancelled) {
+  (void)user_data;
+  if (cancelled) {
+    (void)signer_shell_show_screen(s_current_screen_id);
+    return;
+  }
   bool seedkeeper_reset_step_done =
       s_satochip_maint_mode == SATOCHIP_MAINT_SEEDKEEPER_RESET_PIN_STEP ||
       s_satochip_maint_mode == SATOCHIP_MAINT_SEEDKEEPER_RESET_PUK_STEP;
-  if (s_satochip_maint_progress_dialog) {
-    lv_obj_del(s_satochip_maint_progress_dialog);
-    s_satochip_maint_progress_dialog = NULL;
-  }
-  s_satochip_maint_task_handle = NULL;
-  s_satochip_maint_task_with_caps = false;
   if (seedkeeper_reset_step_done)
     s_satochip_maint_mode = SATOCHIP_MAINT_SEEDKEEPER_RESET;
   if (s_satochip_seedkeeper_export_secret_qr_pending) {
@@ -8042,21 +7824,8 @@ static void satochip_maint_finish_ui(void) {
   (void)signer_shell_show_screen(s_current_screen_id);
 }
 
-static void satochip_maint_poll_cb(lv_timer_t *timer) {
-  (void)timer;
-  if (!__atomic_load_n(&s_satochip_maint_task_done, __ATOMIC_ACQUIRE))
-    return;
-
-  if (s_satochip_maint_poll_timer) {
-    lv_timer_del(s_satochip_maint_poll_timer);
-    s_satochip_maint_poll_timer = NULL;
-  }
-  satochip_maint_finish_ui();
-}
-
 static void satochip_maint_start(void) {
-  if (s_satochip_task_handle || s_satochip_tool_task_handle ||
-      s_card_info_task_handle || s_satochip_maint_task_handle) {
+  if (smartcard_async_is_busy()) {
     dialog_show_error("Smartcard busy", NULL, 1600);
     return;
   }
@@ -8282,39 +8051,25 @@ static void satochip_maint_start(void) {
 
   satochip_maint_hide_inputs();
   satochip_maint_result_clear();
-  __atomic_store_n(&s_satochip_maint_task_done, false, __ATOMIC_RELEASE);
   s_satochip_maint_task_err = ESP_ERR_INVALID_STATE;
-  s_satochip_maint_task_with_caps = false;
 
-  s_satochip_maint_progress_dialog =
-      dialog_show_progress("Processing Smartcard", "Processing",
-                           DIALOG_STYLE_OVERLAY);
-  lv_refr_now(NULL);
-
-  s_satochip_maint_task_with_caps = true;
-  BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-      satochip_maint_task, "satochip_maint", SATOCHIP_MAINT_TASK_STACK_SIZE,
-      NULL, 4, &s_satochip_maint_task_handle, 1,
-      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ok != pdPASS) {
-    s_satochip_maint_task_with_caps = false;
-    ok = xTaskCreatePinnedToCore(
-        satochip_maint_task, "satochip_maint", SATOCHIP_MAINT_TASK_STACK_SIZE,
-        NULL, 4, &s_satochip_maint_task_handle, 1);
+  const smartcard_async_config_t async_cfg = {
+      .task_name = "satochip_maint",
+      .psram_stack_size = SATOCHIP_MAINT_TASK_STACK_SIZE,
+      .internal_stack_size = SATOCHIP_MAINT_TASK_STACK_SIZE,
+      .priority = 4,
+      .dialog_title = i18n_tr_or("sign.connect_satochip", "Connect Satochip"),
+      .initial_message = "Processing",
+      .dialog_style = DIALOG_STYLE_OVERLAY,
+      .start_failed_message = "Smartcard task failed to start",
+      .work_fn = satochip_maint_work,
+      .done_fn = satochip_maint_done,
+      .stage_text_fn = signer_shell_stage_text,
+      .user_data = NULL,
+  };
+  if (smartcard_async_start(&async_cfg)) {
+    satochip_maint_input_cleanup();
   }
-  if (ok != pdPASS) {
-    s_satochip_maint_task_handle = NULL;
-    s_satochip_maint_task_with_caps = false;
-    if (s_satochip_maint_progress_dialog) {
-      lv_obj_del(s_satochip_maint_progress_dialog);
-      s_satochip_maint_progress_dialog = NULL;
-    }
-    dialog_show_error("Smartcard task failed to start", NULL, 0);
-    return;
-  }
-
-  satochip_maint_input_cleanup();
-  s_satochip_maint_poll_timer = lv_timer_create(satochip_maint_poll_cb, 100, NULL);
 }
 
 static void satochip_maint_start_event_cb(lv_event_t *event) {
