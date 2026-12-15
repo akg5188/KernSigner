@@ -27,16 +27,16 @@
    - **Windows PowerShell：** `powershell -ExecutionPolicy Bypass -File scripts/rebuild_current_wave43.ps1`
    - **Linux / macOS：** `bash scripts/rebuild_current_wave43.sh`
 
-该脚本会自动在独立 worktree 中检出 `v0.0.7` 固定提交 `63d504ebf3797b541a42f020fe8005ac73d72450`（2026-12-14，包含软件安全加固、PN5180 NFC 稳定性修复、EVM 交易校验、CN 字库与 ZXing/ZBar 扫码优化，且未锁 Flash/eFuse），递归初始化子模块，并使用 `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.wave_43"`（确保仓库根目录无残留 `sdkconfig`）重新编译，最后输出 4 个 `.bin` 镜像路径与 SHA256 校验值。
+该脚本会自动在独立 worktree 中检出 `v0.0.7` 固定提交 `33e43fcbfc434d95328df55f0f37f5b801ae7fcf`（包含智能卡异步统一重构 `smartcard_async`、PN5180 6MHz/IRQ 优化、PSBT/QR 性能优化、PIN HMAC 生产加固、KEF AEAD 加固、EVM 交易校验与 CN 字库，且未锁 Flash/eFuse），递归初始化子模块，并使用 `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.wave_43"`（确保仓库根目录无残留 `sdkconfig`）重新编译，最后输出 4 个 `.bin` 镜像路径与 SHA256 校验值。
 
-已验证的 `v0.0.7`（`63d504e`）`COM12` 实刷产物清单（`flash_mode=dio`, `flash_size=32MB`, `flash_freq=80m`）：
+已验证的当前 `v0.0.7`（`33e43fc`）可复现构建产物清单（`flash_mode=dio`, `flash_size=32MB`, `flash_freq=80m`）：
 
 | 偏移 | 文件 | 大小（Bytes） | SHA256 |
 | --- | --- | --- | --- |
 | `0x2000` | `bootloader.bin` | `21296` | `aa4ce2a2fb3558922ffb28cb1163fa5cc92a94ff49ee75907de3990ef56d7ff3` |
 | `0x8000` | `partition-table.bin` | `3072` | `ffae80e86457d3e77257fcac07beca9bf81ed9830988eae41e7e8abb03a84c0e` |
 | `0xf000` | `ota_data_initial.bin` | `8192` | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
-| `0x20000` | `kernsigner.bin` | `4203728` | `aaa26a645e92c1e65d5386856b57ac889d3e978f960dd3b5e020bdf603b37ce` |
+| `0x20000` | `kernsigner.bin` | `4207536` | `71baf901aea8a111cb3a028f7c274769d557481317a841e601091917ca020c68` |
 
 > 如需复现早期 **2026-10-03** 历史校验固件（commit `1b4bd14f6e6701cfee884e95bf21176f9a500233`），请运行 `bash scripts/rebuild_verified_wave43.sh` 或直接使用 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md) 中的预编译文件。这是未经过生产审计的测试固件，不应用于真实资产。详细步骤见[复现记录](docs/REPRODUCIBLE_BUILD.md)。
 

@@ -1,28 +1,28 @@
 # Reproducible Build Notes
 
-## Current Pinned Wave43 Build (`v0.0.7`, Commit `63d504ebf3797b541a42f020fe8005ac73d72450`)
+## Current Pinned Wave43 Build (`v0.0.7`, Commit `33e43fcbfc434d95328df55f0f37f5b801ae7fcf`)
 
-To reproduce the current `v0.0.7` Wave43 firmware (2026-12-14, with KEF AEAD hardening, Satochip 2FA rejection, EVM transaction validation, PN5180 NFC stability fixes, CN fonts, and `zxing_qr`/`zbar_qr` scanning) even after `master` advances:
+To reproduce the current `v0.0.7` Wave43 firmware (with `smartcard_async` unified smartcard tasks, PN5180 6MHz/IRQ optimization, PSBT/QR performance fixes, PIN HMAC hardening, KEF AEAD hardening, EVM transaction validation, CN fonts, and `zxing_qr`/`zbar_qr` scanning) even after `master` advances:
 
 - **Windows PowerShell:** `powershell -ExecutionPolicy Bypass -File scripts/rebuild_current_wave43.ps1`
 - **Linux / macOS:** `bash scripts/rebuild_current_wave43.sh`
 
 Pinned build inputs:
 
-- Source commit: `63d504ebf3797b541a42f020fe8005ac73d72450` (with recursive submodules and `dependencies.lock`)
+- Source commit: `33e43fcbfc434d95328df55f0f37f5b801ae7fcf` (with recursive submodules and `dependencies.lock`)
 - ESP-IDF: `v5.5.4`, commit `735507283d5b2f9fb363a1901172dbd9e847945d`
 - Toolchain: `riscv32-esp-elf` `esp-14.2.0_20260121`
 - Kconfig defaults: `SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wave_43` (target `esp32p4`, no root `sdkconfig`)
 
 The script checks out the pinned commit in a separate ignored worktree, initializes submodules, builds `build_wave_43_verify`, and prints SHA256 hashes of the four output `.bin` files without touching your working tree or flashing any device.
 
-Verified `2026-12-14` (`v0.0.7` / `63d504e`) build output SHA256 checksums (`flash_mode=dio`, `flash_size=32MB`, `flash_freq=80m`):
+Verified `33e43fc` build output SHA256 checksums (`flash_mode=dio`, `flash_size=32MB`, `flash_freq=80m`):
 
 ```text
 aa4ce2a2fb3558922ffb28cb1163fa5cc92a94ff49ee75907de3990ef56d7ff3  bootloader.bin
 ffae80e86457d3e77257fcac07beca9bf81ed9830988eae41e7e8abb03a84c0e  partition-table.bin
 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
-aaa26a645e92c1e65d5386856b57ac889d3e978f960dd3b5e020bdf603b37ce  kernsigner.bin
+71baf901aea8a111cb3a028f7c274769d557481317a841e601091917ca020c68  kernsigner.bin
 ```
 
 ## Current Wave43 Image (2026-10-03)

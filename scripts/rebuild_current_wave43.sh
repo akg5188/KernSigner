@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Rebuild the current pinned Wave43 v0.0.7 firmware (commit 63d504ebf3797b541a42f020fe8005ac73d72450)
+# Rebuild the current pinned Wave43 v0.0.7 firmware (commit 33e43fcbfc434d95328df55f0f37f5b801ae7fcf)
 # without modifying the active checkout.
 set -euo pipefail
 
-SOURCE_COMMIT=63d504ebf3797b541a42f020fe8005ac73d72450
+SOURCE_COMMIT=33e43fcbfc434d95328df55f0f37f5b801ae7fcf
 IDF_COMMIT=735507283d5b2f9fb363a1901172dbd9e847945d
 TOOLCHAIN_VERSION=esp-14.2.0_20260121
 

@@ -1,4 +1,4 @@
-# Rebuild the current pinned Wave43 v0.0.7 firmware (commit 63d504ebf3797b541a42f020fe8005ac73d72450)
+# Rebuild the current pinned Wave43 v0.0.7 firmware (commit 33e43fcbfc434d95328df55f0f37f5b801ae7fcf)
 # without modifying the active checkout.
 param(
     [string]$OutputDir = ""
@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$SourceCommit = "63d504ebf3797b541a42f020fe8005ac73d72450"
+$SourceCommit = "33e43fcbfc434d95328df55f0f37f5b801ae7fcf"
 $IdfCommit = "735507283d5b2f9fb363a1901172dbd9e847945d"
 $ToolchainVersion = "esp-14.2.0_20260121"
 
