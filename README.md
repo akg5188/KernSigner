@@ -5,7 +5,7 @@
 **如果你是刚收到本仓库链接或本地路径的 AI：** 请先按下面顺序快速对齐项目现状，再动手改代码、做检查或给用户操作建议：
 
 1. **当前项目状态（`v0.0.7` / `wave_43`）**
-   - **目标硬件**：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3（`wave_43`）+ PN5180 NFC 主通道（SPI `4MHz`）+ USB CCID 备用通道。
+   - **目标硬件**：Waveshare ESP32-P4-WiFi6-Touch-LCD-4.3（`wave_43`）+ PN5180 NFC 主通道（SPI `6MHz`）+ USB CCID 备用通道。
    - **安全定位**：已完成软件层安全加固（KEF 强制 AEAD AES-256-GCM、Satochip 2FA 拒签、EVM 交易字段解析与无限授权告警、`!tx.valid` 拦截、看门狗 Panic 与静默重启），但**尚未启用 `sdkconfig.defaults.high_value`（Secure Boot v2 / Flash 加密 / NVS 加密 / eFuse HMAC / 关闭调试串口）**。当前仅用于**测试助记词与小额测试资金验收**，严禁宣传为已审计或可用于真实大额资产。
 2. **接手必读文档（按优先级）**
    - **现状、待优化项与最终收尾总清单**：[FIRMWARE_STATUS_AND_TODO.zh-CN.md](docs/FIRMWARE_STATUS_AND_TODO.zh-CN.md)（一页看清“已做了什么、还要优化什么、真机实测与锁机步骤”）
@@ -62,7 +62,7 @@ This repository was largely assembled with AI assistance. It is still unfinished
 
 The current tree is a **test-funds validation build**, not an audited production wallet. It contains real wallet paths and Satochip/Web3 work, but production use with mainnet funds requires the security gates and real-device acceptance checks in `docs/` to pass.
 
-**最新 Wave43 测试固件（`v0.0.7`，2026-12-14）：**如需下载预编译测试版镜像与 `SHA256SUMS.txt`，请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases)（`v0.0.7-20261214-wave43`）；若需固定复现该版本（commit `63d504e`），请直接运行 `scripts/rebuild_current_wave43.ps1` / `.sh`。仓库内早期快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经商业生产锁机与安全审计，请勿用于真实主网资产。
+**最新 Wave43 测试固件（`v0.0.7`，2026-12-15）：**如需下载预编译测试版镜像与 `SHA256SUMS.txt`，请前往 [GitHub Releases](https://github.com/akg5188/KernSigner/releases)（`v0.0.7-20261215-wave43`）；若需固定复现该版本（commit `33e43fc`），请直接运行 `scripts/rebuild_current_wave43.ps1` / `.sh`。仓库内早期快照位于 [`firmware/wave_43_20261003/`](firmware/wave_43_20261003/README.zh-CN.md)，构建与校验步骤见 [可复现构建记录](docs/REPRODUCIBLE_BUILD.md)。`firmware/wave_43/` 仅作历史归档保留，不对应当前源码；所有测试固件均未经商业生产锁机与安全审计，请勿用于真实主网资产。
 
 ## 当前实测状态 / 首页必看
 
